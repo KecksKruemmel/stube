@@ -97,6 +97,7 @@ public final class Stage {
         list.load();
         for (Server s : servers) s.icon.close();
         servers.clear();
+        de.keckskruemmel.stube.data.Pictures.refresh();
         for (int i = 0; i < Math.min(6, list.size()); i++) {
             ServerData d = list.get(i);
             FaviconTexture icon = FaviconTexture.forServer(mc.getTextureManager(), "stube/" + d.ip);
@@ -128,6 +129,19 @@ public final class Stage {
                 if (e != null) StubeClient.LOG.warn("Could not scan saves", e);
                 if (Boolean.TRUE.equals(v)) mc.execute(this::markDirty);
             });
+        });
+    }
+
+    /** Keeps the numbers on the door up to date. */
+    public void watchServers() {
+        de.keckskruemmel.stube.data.ServerWatch.tick(servers.stream().map(s -> s.data).toList(), fresh -> {
+            for (Server s : servers) if (s.data.ip.equals(fresh.ip) && !s.icon.isClosed() && fresh.getIconBytes() != null) {
+                try {
+                    s.icon.upload(NativeImage.read(fresh.getIconBytes()));
+                } catch (Exception e) {
+                    StubeClient.LOG.debug("Unusable server icon", e);
+                }
+            }
         });
     }
 

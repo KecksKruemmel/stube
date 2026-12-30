@@ -44,6 +44,8 @@ public final class Store {
     public int light;
     public Map<String, Place> furniture = new LinkedHashMap<>();
     public Map<String, Unlock> trophies = new TreeMap<>();
+    /** Screenshots that were picked for a frame, empty means the newest. */
+    public java.util.List<String> pictures = new java.util.ArrayList<>();
     public long multiplayerSeconds;
     /** Highest values seen per save: seconds, diamonds, dragons, deaths. Deleted worlds keep counting. */
     public Map<String, long[]> worlds = new TreeMap<>();
@@ -61,6 +63,8 @@ public final class Store {
                 if (s != null) {
                     if (s.furniture == null) s.furniture = new LinkedHashMap<>();
                     if (s.trophies == null) s.trophies = new TreeMap<>();
+                    if (s.pictures == null) s.pictures = new java.util.ArrayList<>();
+                    s.pictures.replaceAll(v -> v == null ? "" : v);
                     if (s.worlds == null) s.worlds = new TreeMap<>();
                     s.worlds.values().removeIf(v -> v == null || v.length != 4);
                     s.furniture.values().removeIf(java.util.Objects::isNull);

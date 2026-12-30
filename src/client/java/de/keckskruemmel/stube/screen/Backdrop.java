@@ -79,6 +79,12 @@ public final class Backdrop {
         return now;
     }
 
+    /** One stop of the tour through the room, with a slow drift so it never stands still. */
+    static Shot tour(String corner, float aspect, float time) {
+        Shot s = shot(corner, Stage.INSTANCE.room, aspect);
+        return fly("tour:" + corner, new Shot(s.x + Mth.sin(time * 0.35f) * 0.1f, s.y + Mth.sin(time * 0.27f) * 0.04f, s.z, s.yaw + Mth.sin(time * 0.3f) * 1.6f, s.pitch, s.half));
+    }
+
     /** True while menus outside of a world belong to the room. */
     public static boolean active() {
         Minecraft mc = Minecraft.getInstance();

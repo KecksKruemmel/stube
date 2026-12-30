@@ -44,6 +44,20 @@
 
 ![Weltenliste](docs/worlds.jpg)
 
+## Dein Rückblick
+
+Das Buch auf dem Tisch erzählt die Geschichte aller deiner Einzelspielerwelten: Stunden, Strecke, Blöcke, Mobs, Tode und was für ein Spieler du bist. Die letzte Karte kannst du als Bild speichern und teilen. Minecraft merkt sich nur Gesamtzahlen, deshalb geht es um alles, was du je gespielt hast, und nicht nur um ein Jahr.
+
+![Dein Rückblick](docs/recap.jpg)
+
+## Bilder, Musik und Server
+
+**Deine Screenshots an der Wand.** Die neuesten hängen in vier Rahmen. Klick einen an, um ihn groß zu sehen oder ein anderes Bild aufzuhängen.
+
+**Musik.** Der Plattenspieler spielt die Schallplatten aus dem Spiel. Klick ihn an oder nimm den Musik Knopf.
+
+**Live Server.** Die Poster zeigen, ob ein Server online ist und wie viele Spieler gerade drauf sind.
+
 ## Tag und Nacht
 
 Tag, Abend und Nacht richten sich nach deiner Uhr. Im Winter schneit es, an Silvester und Neujahr gibt es Feuerwerk.
@@ -66,8 +80,10 @@ Shaderpacks von [Iris](https://modrinth.com/mod/iris) wirken nur in Welten, nich
 
 | Knopf | Was er macht |
 |---|---|
+| Dein Rückblick | Die Geschichte deiner Welten in ein paar Karten |
 | Zeitraffer | Das Zimmer leert sich und jede Trophäe kommt in der Reihenfolge zurück, in der du sie verdient hast |
 | Foto | Speichert ein sauberes Bild ohne Knöpfe im Screenshot Ordner |
+| Musik | Spielt die Schallplatten aus dem Spiel |
 | Raum teilen | Kopiert dein Zimmer als Text |
 | Besuchen | Zeigt das Zimmer eines Freundes, dessen Text du kopiert hast |
 | Klassisches Menü | Zurück zum normalen Titelbildschirm. Der Stube Knopf dort bringt das Zimmer zurück |
@@ -80,7 +96,7 @@ Du brauchst Minecraft 1.21.11, den [Fabric Loader](https://fabricmc.net/use/) un
 
 ## Datenschutz
 
-Alles bleibt in `config/stube`. Der Raumcode enthält deinen Spielernamen, Stunden, Möbel und Trophäen mit Datum. Serveradressen und Weltnamen sind nie dabei.
+Alles bleibt in `config/stube`. Für die Poster an der Tür fragt dein Spiel die Server aus deiner eigenen Liste nach ihrem Status, genau wie die normale Serverliste. Der Raumcode enthält deinen Spielernamen, Stunden, Möbel und Trophäen mit Datum. Serveradressen und Weltnamen sind nie dabei.
 
 ## Bauen
 

@@ -44,6 +44,20 @@
 
 ![World list](docs/worlds.jpg)
 
+## Your recap
+
+The book on the table tells the story of all your singleplayer worlds: hours, distance, blocks, mobs, deaths and which kind of player you are. The last card can be saved as a picture and shared. Minecraft only keeps totals, so it covers everything you ever played and not just one year.
+
+![Your recap](docs/recap.jpg)
+
+## Pictures, music and servers
+
+**Your screenshots on the walls.** The newest ones hang in four frames. Click one to look closer or to hang up another one.
+
+**Music.** The record player plays the music discs of the game. Click it or the music button.
+
+**Live servers.** The posters show whether a server is online and how many players are on it.
+
 ## Day and night
 
 Day, evening and night follow your clock. It snows in winter, and there are fireworks on New Year's Eve and New Year's Day.
@@ -66,8 +80,10 @@ Shader packs from [Iris](https://modrinth.com/mod/iris) only affect worlds, not 
 
 | Button | What it does |
 |---|---|
+| Your recap | The story of all your worlds in a few cards |
 | Time lapse | The room empties and every trophy returns in the order you earned it |
 | Photo | Saves a clean picture without buttons to the screenshots folder |
+| Music | Plays the music discs of the game |
 | Share room | Copies your room as text |
 | Visit room | Shows the room of a friend whose text you copied |
 | Classic menu | Back to the vanilla title screen. The Stube button there brings the room back |
@@ -80,7 +96,7 @@ You need Minecraft 1.21.11, the [Fabric Loader](https://fabricmc.net/use/) and [
 
 ## Privacy
 
-Everything stays in `config/stube`. The room code contains your player name, hours, furniture, and trophies with their dates. It never contains server addresses or world names.
+Everything stays in `config/stube`. For the posters on the door your game asks the servers in your own list for their status, exactly like the normal server list does. The room code contains your player name, hours, furniture, and trophies with their dates. It never contains server addresses or world names.
 
 ## Building
 

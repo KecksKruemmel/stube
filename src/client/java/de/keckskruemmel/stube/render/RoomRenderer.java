@@ -126,6 +126,8 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
             items(mc, room, hover, time);
             figures(mc, room, state, time);
             posters(mc, stage, hover);
+            pictures(stage, hover);
+            notes(mc, room, time);
             labels(mc, stage, room, hover, time);
             bufferSource.endBatch();
             for (Prop p : room.props) if (p.glass != null) p.glass.draw(propMatrix(state.view(), p), 1);
@@ -291,7 +293,7 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
             pose.translate(s.x, s.y + (hot && s.spins ? 0.03f : 0), s.z);
             float yaw = s.yaw + 180;
             if (s.spins) yaw += hot ? time * 110 : Mth.sin(time * 0.6f + s.x * 5) * 14;
-            if (s.trophy == Trophy.JUKEBOX) yaw += time * 60;
+            if (s.trophy == Trophy.JUKEBOX) yaw += time * (de.keckskruemmel.stube.data.Music.on() ? 200 : 25);
             pose.mulPose(Axis.YP.rotationDegrees(yaw));
             pose.mulPose(Axis.ZP.rotationDegrees(s.roll));
             float k = s.scale * (hot ? 1.12f : 1);
@@ -382,6 +384,7 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
             w.headRollAngle = Mth.sin(time * 0.4f) > 0.9f ? 0.3f : 0;
             w.yRot = Mth.clamp(state.lookX() * 40 - 10, -45, 45);
             w.xRot = Mth.clamp(state.lookY() * 20, -20, 25);
+            if (de.keckskruemmel.stube.data.Music.on()) w.xRot += Mth.sin(time * 9) * 9;
             pose = at(cushion);
             pose.translate(0, 0.11f, -0.12f);
             flip(pose);
@@ -469,7 +472,23 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
             float b = hot ? 1.0f : room(stage);
             rect(paper, pose, w, -0.235f, -0.275f, 0.235f, 0.235f, 0xF5EDDC, b);
             rect2(paper, pose, w, -0.03f, 0.19f, 0.03f, 0.25f, 0xC0392B, b);
+            var status = de.keckskruemmel.stube.data.ServerWatch.status(stage.servers.get(i).data.ip);
+            int light = switch (status.state()) { case ONLINE -> 0x4CD964; case OFFLINE -> 0xE0453A; default -> 0x9A8D7C; };
+            pose.pushPose();
+            pose.translate(0, 0, 0.012f);
+            rect(paper, pose, w, 0.13f, 0.155f, 0.215f, 0.24f, 0x2A1D13, 1);
+            rect(paper, pose, w, 0.147f, 0.172f, 0.198f, 0.223f, 0.002f, light, 1);
+            pose.popPose();
             bufferSource.endBatch();
+            if (status.state() == de.keckskruemmel.stube.data.ServerWatch.State.ONLINE) {
+                String online = String.valueOf(status.online());
+                pose.pushPose();
+                pose.translate(0.122f, 0.228f, 0.016f);
+                pose.scale(0.0078f, -0.0078f, 0.0078f);
+                mc.font.drawInBatch(online, -mc.font.width(online), 0, 0xFFFFFFFF, false, pose.last().pose(), bufferSource, Font.DisplayMode.NORMAL, 0xC02A1D13, LIGHT);
+                pose.popPose();
+                bufferSource.endBatch();
+            }
             pose.translate(0, 0.02f, 0.004f);
             picture(pose, stage.servers.get(i).icon.textureLocation(), 0.4f, 0.4f, b, false);
             String name = mc.font.plainSubstrByWidth(net.minecraft.ChatFormatting.stripFormatting(stage.servers.get(i).data.name), 78);
@@ -478,6 +497,51 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
             mc.font.drawInBatch(name, -mc.font.width(name) / 2f, 0, 0xFF3A2C20, false, pose.last().pose(), bufferSource, Font.DisplayMode.NORMAL, 0, LIGHT);
         }
         bufferSource.endBatch();
+    }
+
+    private void pictures(Stage stage, String hover) {
+        if (stage.visit != null) return;
+        for (int i = 0; i < Room.FRAMES.length; i++) {
+            var f = de.keckskruemmel.stube.data.Pictures.FRAMES[i];
+            if (f.texture == null) continue;
+            float[] c = Room.FRAMES[i];
+            float b = hover.equals("picture:" + i) ? 1.08f : room(stage) + 0.06f, w = c[4], h = c[5];
+            PoseStack pose = camera();
+            pose.translate(c[0], c[1], c[2]);
+            pose.mulPose(Axis.YP.rotationDegrees(c[3]));
+            VertexConsumer wood = bufferSource.getBuffer(RenderTypes.cutoutMovingBlock());
+            TextureAtlasSprite s = stage.sprite("block/dark_oak_planks"), gold = stage.sprite("block/gold_block");
+            rect(wood, pose, s, -w / 2 - 0.05f, -h / 2 - 0.05f, w / 2 + 0.05f, h / 2 + 0.05f, 0xFFFFFF, Math.min(1, b));
+            pose.translate(0, 0, 0.004f);
+            rect(wood, pose, gold, -w / 2 - 0.012f, -h / 2 - 0.012f, w / 2 + 0.012f, h / 2 + 0.012f, 0xE0C080, Math.min(1, b));
+            bufferSource.endBatch();
+            pose.translate(0, 0, 0.004f);
+            // Fills the frame, whatever shape the screenshot has.
+            float du = 0, dv = 0, want = w / h;
+            if (f.ratio > want) du = (1 - want / f.ratio) / 2;
+            else dv = (1 - f.ratio / want) / 2;
+            int color = ARGB.colorFromFloat(1, Math.min(1, b), Math.min(1, b), Math.min(1, b));
+            VertexConsumer out = bufferSource.getBuffer(RenderTypes.text(f.texture));
+            Matrix4f m = pose.last().pose();
+            out.addVertex(m, -w / 2, -h / 2, 0).setColor(color).setUv(du, 1 - dv).setLight(LIGHT);
+            out.addVertex(m, w / 2, -h / 2, 0).setColor(color).setUv(1 - du, 1 - dv).setLight(LIGHT);
+            out.addVertex(m, w / 2, h / 2, 0).setColor(color).setUv(1 - du, dv).setLight(LIGHT);
+            out.addVertex(m, -w / 2, h / 2, 0).setColor(color).setUv(du, dv).setLight(LIGHT);
+            bufferSource.endBatch();
+        }
+    }
+
+    /** Notes rise from the record player while a disc is on. */
+    private void notes(Minecraft mc, Room room, float time) {
+        Prop box = room.byId.get("jukebox");
+        if (box == null || !de.keckskruemmel.stube.data.Music.on()) return;
+        int[] colors = {0xFFD98A, 0x8AE0FF, 0xFF9BC4, 0xA8FF9B};
+        Vector3f p = new Vector3f();
+        for (int i = 0; i < 4; i++) {
+            float u = frac(time * 0.42f + i / 4f);
+            box.toWorld(Mth.sin(u * 7 + i * 2) * 0.12f, 0.8f + u * 0.75f, 0.1f, p);
+            text(mc, i % 2 == 0 ? "\u266A" : "\u266B", p.x, p.y, p.z, 0, 0.018f, (int) (Math.min(1, (1 - u) * 2.5f) * 255) << 24 | colors[i]);
+        }
     }
 
     private static float room(Stage s) { return switch (s.room.daylight) { case DAY -> 0.9f; case EVENING -> 0.74f; case NIGHT -> 0.62f; }; }

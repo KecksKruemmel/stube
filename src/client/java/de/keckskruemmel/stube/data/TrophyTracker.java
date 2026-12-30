@@ -65,6 +65,7 @@ public final class TrophyTracker {
         return CompletableFuture.supplyAsync(() -> {
             Store store = Store.get();
             boolean changed = false;
+            Recap recap = new Recap();
             List<Path> worlds = List.of();
             try (Stream<Path> s = Files.list(saves)) {
                 worlds = s.filter(Files::isDirectory).toList();
@@ -77,6 +78,7 @@ public final class TrophyTracker {
                 try {
                     changed |= readAdvancements(world.resolve("advancements").resolve(player + ".json"), name, store);
                     JsonObject stats = readStats(world.resolve("stats").resolve(player + ".json"));
+                    recap.add(stats);
                     long time = stat(stats, "custom", "play_time");
                     if (time == 0) time = stat(stats, "custom", "play_one_minute");
                     long[] now = {time / 20, stat(stats, "mined", "diamond_ore") + stat(stats, "mined", "deepslate_diamond_ore"),
@@ -89,6 +91,7 @@ public final class TrophyTracker {
                     StubeClient.LOG.warn("Skipping unreadable save data in {}", folder, e);
                 }
             }
+            Recap.current = recap;
             long[] sum = new long[4];
             synchronized (store) {
                 for (long[] w : store.worlds.values()) for (int i = 0; i < 4; i++) sum[i] += w[i];

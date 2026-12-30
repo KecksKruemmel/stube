@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+* New: Your recap. The book on the table tells the story of all your singleplayer worlds in animated cards: hours, distance, blocks, mobs, deaths and which kind of player you are. The last card can be saved as a picture
+* New: your screenshots hang in frames on the walls. Click one to look closer or to hang up another one
+* New: the record player really plays. Click it or the music button for the music discs of the game
+* New: the posters on the door show whether a server is online and how many players are on it
+
 ## 1.2.0
 
 * New: every other menu opens inside the room too. The camera walks to the fitting corner: worlds and new worlds to the shelf, servers to the door, options to the fireplace, video settings to the window, skin settings to you on the sofa

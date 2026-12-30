@@ -1,5 +1,6 @@
 package de.keckskruemmel.stube;
 
+import de.keckskruemmel.stube.data.Music;
 import de.keckskruemmel.stube.data.Store;
 import de.keckskruemmel.stube.data.WorldSnapshot;
 import de.keckskruemmel.stube.render.RoomRenderer;
@@ -45,6 +46,7 @@ public final class StubeClient implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> Store.get().save());
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            Music.tick(mc);
             if (mc.level != null) RoomRenderer.release();
             if (mc.level == null || mc.getSingleplayerServer() != null) return;
             if (++ticks % 20 == 0) Store.get().multiplayerSeconds++;

@@ -71,6 +71,7 @@ public final class Room {
         shelf();
         door();
         fireplace();
+        frames();
         trophyWall();
         rug();
         sofa();
@@ -311,6 +312,19 @@ public final class Room {
         return new float[]{i % 2 == 0 ? 0.79f : 1.42f, 2.1f - (i / 2) * 0.64f, tilt[i]};
     }
 
+    /** Centre x, y, z, yaw, width and height of the framed screenshots: over the door, beside the dragon, over the fire. */
+    public static final float[][] FRAMES = {{1.13f, 3.3f, 0.03f, 0, 1.24f, 0.7f}, {3.38f, 3.36f, 0.03f, 0, 1.24f, 0.7f}, {5.82f, 3.36f, 0.03f, 0, 1.24f, 0.7f}, {8.52f, 2.62f, 3.2f, -90, 1.1f, 0.62f}};
+
+    private void frames() {
+        if (view.visiting != null) return;
+        Prop p = byId.get("shell");
+        for (int i = 0; i < FRAMES.length; i++) {
+            float[] f = FRAMES[i];
+            float w = f[4] / 2 + 0.05f, h = f[5] / 2 + 0.05f;
+            targets.add(new Target("picture:" + i, p, null, f[3] == 0 ? new float[]{f[0] - w, f[1] - h, 0, f[0] + w, f[1] + h, 0.06f} : new float[]{f[0] - 0.03f, f[1] - h, f[2] - w, f[0] + 0.03f, f[1] + h, f[2] + w}));
+        }
+    }
+
     private void fireplace() {
         String brick = b("bricks"), stone = b("smooth_stone"), dark = b("dark_oak_planks");
         Geo g = new Geo().step(0.25f);
@@ -416,7 +430,9 @@ public final class Room {
             g.box(b("brown_concrete"), 0x8A6040, k[0] + 0.065, k[2] + 0.025, k[1] + 0.06, k[0] + 0.09, k[2] + 0.03, k[1] + 0.085).shadow(true);
         }
         g.box(b("white_wool"), 0x39537F, -0.5, 0.43, -0.14, -0.22, 0.48, 0.2).box(b("white_wool"), 0x8E3B32, -0.48, 0.48, -0.1, -0.24, 0.52, 0.18);
-        movable("table", g, 0.62f, 0.55f, 0.36f, null);
+        g.shadow(false).box(b("gold_block"), 0xFFFFFF, -0.4, 0.52, -0.02, -0.32, 0.523, 0.1, Geo.UP).box(b("gold_block"), 0xFFFFFF, -0.27, 0.5205, -0.1, -0.255, 0.522, 0.18, Geo.UP);
+        Prop p = movable("table", g, 0.62f, 0.55f, 0.36f, null);
+        targets.add(new Target("recap", p, null, new float[]{-0.52f, 0.43f, -0.16f, -0.2f, 0.57f, 0.22f}));
     }
 
     private void vitrine() {

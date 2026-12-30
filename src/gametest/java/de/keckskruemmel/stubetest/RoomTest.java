@@ -91,6 +91,7 @@ public class RoomTest implements FabricClientGameTest {
         ctx.takeScreenshot("00_fresh");
 
         if (System.getenv("STUBE_MENUS") != null) {
+            if (System.getenv("STUBE_MENUS").equals("new")) { extras(ctx); return; }
             if (System.getenv("STUBE_MENUS").equals("fast")) { light(ctx, 1); menusLarge(ctx); return; }
             small(ctx, true);
             world(ctx, "Kirschhain", "place feature minecraft:cherry ~2 ~ ~4");
@@ -119,6 +120,7 @@ public class RoomTest implements FabricClientGameTest {
         ctx.waitTicks(40);
         ready(ctx);
         check(Store.get().trophies.size() == grants.length, "save scan found " + Store.get().trophies.keySet());
+        check(ctx.computeOnClient(mc -> Recap.current.worlds == 5 && Recap.current.seconds() > 0), "statistics of all worlds were added up: " + Recap.current.worlds + " " + Recap.current.seconds());
         check(Store.get().trophies.get("dragon").where.equals("Survival mit den Jungs"), "world name is remembered");
 
         // Demo data for the pictures
@@ -252,6 +254,7 @@ public class RoomTest implements FabricClientGameTest {
 
         menus(ctx);
         menusLarge(ctx);
+        extras(ctx);
         gallery(ctx);
     }
 
@@ -266,6 +269,84 @@ public class RoomTest implements FabricClientGameTest {
         ctx.waitTicks(50);
         check(ctx.computeOnClient(mc -> de.keckskruemmel.stube.screen.Backdrop.active() && !(mc.screen instanceof RoomScreen)), name + " opens inside the room");
         ctx.takeScreenshot("m_" + name);
+    }
+
+    private static Recap demo() {
+        Recap r = new Recap();
+        r.worlds = 11;
+        r.add(com.google.gson.JsonParser.parseString("""
+            {"minecraft:custom":{"minecraft:play_time":36864000,"minecraft:sleep_in_bed":214,"minecraft:jump":183422,"minecraft:walk_one_cm":61200000,"minecraft:sprint_one_cm":148800000,"minecraft:aviate_one_cm":203500000,"minecraft:boat_one_cm":9100000,
+            "minecraft:fall_one_cm":99999999999,"minecraft:mob_kills":6841,"minecraft:deaths":97,"minecraft:animals_bred":356,"minecraft:damage_taken":61240},
+            "minecraft:mined":{"minecraft:stone":91822,"minecraft:deepslate":70133,"minecraft:netherrack":38210,"minecraft:dirt":12000,"minecraft:diamond_ore":318},
+            "minecraft:killed":{"minecraft:zombie":1822,"minecraft:enderman":1410,"minecraft:creeper":655,"minecraft:ender_dragon":3},
+            "minecraft:killed_by":{"minecraft:creeper":31,"minecraft:zombie":12},"minecraft:used":{"minecraft:cobblestone":40122,"minecraft:oak_planks":22000,"minecraft:diamond_pickaxe":120000}}""").getAsJsonObject());
+        return r;
+    }
+
+    /** Recap, framed screenshots, music and the numbers on the door. */
+    private void extras(ClientGameTestContext ctx) {
+        ctx.runOnClient(mc -> {
+            java.io.File[] pics = new java.io.File("/tmp/pics").listFiles();
+            try {
+                for (java.io.File f : pics) Files.copy(f.toPath(), mc.gameDirectory.toPath().resolve("screenshots").resolve("a" + f.getName()), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.io.IOException e) { throw new RuntimeException(e); }
+        });
+        ctx.runOnClient(mc -> {
+            String[] ip = {"cookie", "mythoria", "zenith", "network"};
+            int[] on = {48, 23, 7, -1};
+            for (int i = 0; i < 4; i++) ServerWatch.preview(ip[i] + ".example", on[i], 100);
+            for (Trophy t : Trophy.values()) Store.get().unlock(t, System.currentTimeMillis(), "Test");
+            Store.get().trophies.values().forEach(u -> u.seen = true);
+            Recap.current = demo();
+            Store.get().light = 2;
+            mc.setScreen(new RoomScreen());
+        });
+        check(ctx.computeOnClient(mc -> Math.round(demo().kilometres()) == 4226 && demo().placed() == 62122 && demo().total("mined") == 212483), "recap numbers " + demo().kilometres() + " " + demo().placed() + " " + demo().total("mined"));
+        ctx.waitTicks(40); ready(ctx);
+        ctx.waitFor(mc -> Pictures.FRAMES[0].texture != null, 1200);
+        ctx.runOnClient(mc -> Recap.current = demo());
+        ctx.waitTicks(20); look(ctx, 800, 450); ctx.takeScreenshot("n_room");
+        // Pictures: open the first, step on, it stays there
+        ctx.runOnClient(mc -> { Pictures.step(0, 1); });
+        String kept = ctx.computeOnClient(mc -> Pictures.FRAMES[0].file);
+        check(Store.get().pictures.getFirst().equals(kept), "the picked picture is remembered");
+        double[] at = ctx.computeOnClient(mc -> new double[]{mc.getWindow().getScreenWidth() * 0.5, mc.getWindow().getScreenHeight() * 0.5});
+        boolean found = false;
+        for (double y = 0.12; y < 0.4 && !found; y += 0.04) for (double x = 0.2; x < 0.8 && !found; x += 0.04) {
+            ctx.getInput().setCursorPos(at[0] * 2 * x, at[1] * 2 * y); ctx.waitTick();
+            ctx.getInput().pressMouse(0); ctx.waitTicks(2);
+            found = ctx.computeOnClient(mc -> mc.screen instanceof RoomScreen r && r.modeName().equals("PICTURE"));
+            if (!ctx.computeOnClient(mc -> mc.screen instanceof RoomScreen)) ctx.setScreen(RoomScreen::new);
+        }
+        check(found, "a click on a frame opens the picture");
+        ctx.waitTicks(5); ctx.takeScreenshot("n_picture");
+        ctx.getInput().pressKey(org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE); ctx.waitTicks(3);
+        // Music does not break without a sound card
+        press(ctx, "stube.music.off"); ctx.waitTicks(5); ctx.runOnClient(mc -> Music.PREVIEW = true); ctx.getInput().scroll(5); look(ctx, 560, 560); ctx.takeScreenshot("n_music"); look(ctx, 330, 330); ctx.takeScreenshot("n_door"); ctx.getInput().scroll(-9);
+        ctx.runOnClient(mc -> { Music.PREVIEW = false; Music.stop(); RoomScreen.HOLD_RECAP = true; });
+        ctx.setScreen(RoomScreen::new); ctx.waitTicks(30);
+        ctx.runOnClient(mc -> Recap.current = demo());
+        look(ctx, 800, 700);
+        press(ctx, "stube.recap");
+        for (int i = 0; i < 8; i++) {
+            ctx.waitTicks(32);
+            int now = i;
+            check(ctx.computeOnClient(mc -> ((RoomScreen) mc.screen).recapPage()) == now, "recap page " + i);
+            ctx.takeScreenshot("n_recap_" + i);
+            if (i < 7) { ctx.getInput().pressKey(org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT); }
+        }
+        ctx.runOnClient(mc -> RoomScreen.HOLD_RECAP = false);
+        long shots = count(ctx);
+        press(ctx, "stube.recap.save");
+        ctx.waitFor(mc -> count0(mc) > shots, 400);
+        ctx.waitTicks(5);
+        check(ctx.computeOnClient(mc -> mc.screen instanceof RoomScreen r && r.modeName().equals("MENU")), "menu is back after the recap");
+        ctx.runOnClient(mc -> { mc.options.guiScale().set(4); mc.resizeDisplay(); mc.setScreen(new RoomScreen()); });
+        ctx.waitTicks(30); look(ctx, 800, 500); ctx.takeScreenshot("n_large_room");
+        ctx.runOnClient(mc -> Recap.current = demo());
+        ctx.runOnClient(mc -> RoomScreen.HOLD_RECAP = true); press(ctx, "stube.recap"); ctx.getInput().pressKey(org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT); ctx.waitTick(); ctx.getInput().pressKey(org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT); ctx.waitTicks(32); ctx.takeScreenshot("n_large_recap"); ctx.runOnClient(mc -> RoomScreen.HOLD_RECAP = false);
+        ctx.runOnClient(mc -> { mc.options.guiScale().set(2); mc.resizeDisplay(); mc.setScreen(new RoomScreen()); });
+        ctx.waitTicks(20);
     }
 
     private void menusLarge(ClientGameTestContext ctx) {
@@ -352,6 +433,14 @@ public class RoomTest implements FabricClientGameTest {
         menu(ctx, "de_skin", (mc, p) -> new net.minecraft.client.gui.screens.options.SkinCustomizationScreen(p, mc.options));
         menu(ctx, "de_video", (mc, p) -> new net.minecraft.client.gui.screens.options.VideoSettingsScreen(p, mc, mc.options));
         ctx.setScreen(RoomScreen::new); ctx.waitTicks(30);
+        // Recap and door in German
+        ctx.runOnClient(mc -> { Recap.current = demo(); RoomScreen.HOLD_RECAP = true; });
+        press(ctx, "stube.recap");
+        for (int i = 0; i < 8; i++) { ctx.waitTicks(32); ctx.takeScreenshot("n_de_recap_" + i); if (i < 7) ctx.getInput().pressKey(org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT); }
+        ctx.runOnClient(mc -> { RoomScreen.HOLD_RECAP = false; Music.PREVIEW = true; mc.setScreen(new RoomScreen()); });
+        ctx.waitTicks(30); look(ctx, 960, 560); ctx.takeScreenshot("n_de_room");
+        ctx.getInput().scroll(5); look(ctx, 400, 400); ctx.takeScreenshot("n_de_door"); ctx.getInput().scroll(-9);
+        ctx.runOnClient(mc -> Music.PREVIEW = false);
         // Wave and pet
         ctx.runOnClient(mc -> { Stage.INSTANCE.waving = Stage.INSTANCE.petted = net.minecraft.util.Util.getMillis() + 1800; });
         ctx.waitTicks(14); shot(ctx, "9_winken");

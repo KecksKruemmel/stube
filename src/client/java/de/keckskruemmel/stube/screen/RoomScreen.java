@@ -2,7 +2,11 @@ package de.keckskruemmel.stube.screen;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import de.keckskruemmel.stube.StubeClient;
+import de.keckskruemmel.stube.data.Music;
+import de.keckskruemmel.stube.data.Pictures;
+import de.keckskruemmel.stube.data.Recap;
 import de.keckskruemmel.stube.data.RoomCode;
+import de.keckskruemmel.stube.data.ServerWatch;
 import de.keckskruemmel.stube.data.Store;
 import de.keckskruemmel.stube.data.Trophy;
 import de.keckskruemmel.stube.data.TrophyTracker;
@@ -57,7 +61,7 @@ import java.util.Map;
 
 /** The main menu. Extends the title screen, so other mods still recognise it as one. */
 public final class RoomScreen extends TitleScreen {
-    private enum Mode { MENU, DECORATE, TROPHIES, PHOTO, REPLAY }
+    private enum Mode { MENU, DECORATE, TROPHIES, PHOTO, REPLAY, RECAP, PICTURE }
 
     private static final Component COPYRIGHT = Component.translatable("title.credits");
     private final Stage stage = Stage.INSTANCE;
@@ -85,8 +89,16 @@ public final class RoomScreen extends TitleScreen {
     private long noticeUntil;
     private boolean loaded;
     private static boolean vanillaInit;
+    private RecapShow recap;
+    private boolean recapPhoto;
+    private int picture;
 
     public RoomScreen() { super(false); }
+
+    /** For the automated test. */
+    public static boolean HOLD_RECAP;
+    public String modeName() { return mode.name(); }
+    public int recapPage() { return recap == null ? -1 : recap.page(); }
 
     // ---------------------------------------------------------------- widgets
 
@@ -108,8 +120,28 @@ public final class RoomScreen extends TitleScreen {
 
     private void build() {
         clearWidgets();
-        if (mode == Mode.PHOTO || mode == Mode.TROPHIES || mode == Mode.REPLAY) return;
+        if (mode == Mode.PHOTO || mode == Mode.TROPHIES || mode == Mode.REPLAY || recapPhoto) return;
         List<AbstractWidget> row = new ArrayList<>();
+        if (mode == Mode.RECAP) {
+            if (recap.last()) {
+                row.add(button(Component.translatable("stube.recap.save"), b -> { recapPhoto = true; photoDrawn = false; rebuild(); }));
+                row.add(button(Component.translatable("stube.recap.again"), b -> startRecap()));
+                row.add(button(Component.translatable("gui.done"), b -> leaveShow()));
+                rows = 1;
+                layout(row, height - 26);
+            }
+            return;
+        }
+        if (mode == Mode.PICTURE) {
+            AbstractWidget back = button(Component.literal("<"), b -> Pictures.step(picture, -1)), next = button(Component.literal(">"), b -> Pictures.step(picture, 1));
+            back.active = next.active = Pictures.files.size() > 1;
+            row.add(back);
+            row.add(button(Component.translatable("gui.done"), b -> leaveShow()));
+            row.add(next);
+            rows = 1;
+            layout(row, height - 26);
+            return;
+        }
         if (mode == Mode.DECORATE) {
             Store s = Store.get();
             row.add(button(choice("stube.wall", "stube.wall." + Room.WALLS[Math.floorMod(s.wall, Room.WALLS.length)].id()), b -> style(() -> s.wall = next(s.wall, Room.WALLS.length))));
@@ -138,20 +170,22 @@ public final class RoomScreen extends TitleScreen {
 
             List<AbstractWidget> side = new ArrayList<>(List.of(
                 button(Component.translatable("stube.photo"), b -> photo()),
+                button(Component.translatable("stube.recap"), b -> startRecap()),
                 button(Component.translatable("stube.replay"), b -> replay()),
+                button(Component.translatable(Music.on() ? "stube.music.on" : "stube.music.off"), b -> music()),
                 button(Component.translatable("stube.share"), b -> share()),
                 button(Component.translatable("stube.visit"), b -> visit()),
                 button(Component.translatable("menu.online"), b -> minecraft.setScreen(new RealmsMainScreen(this)))));
-            side.get(4).active = minecraft.allowsMultiplayer();
+            side.get(6).active = minecraft.allowsMultiplayer();
             if (FabricLoader.getInstance().isModLoaded("iris")) side.add(button(Component.translatable("stube.packs"), b -> openIris()));
             side.add(button(Component.translatable("stube.classic"), b -> classic()));
-            int y = 8, sw = 72;
+            int y = 8, sw = 72, gapY = Math.min(19, Math.max(17, (height - 60) / side.size()));
             for (AbstractWidget w : side) sw = Math.max(sw, font.width(w.getMessage()) + 12);
             for (AbstractWidget w : side) {
                 w.setWidth(sw);
                 w.setHeight(16);
                 w.setPosition(width - sw - 8, y);
-                y += 19;
+                y += gapY;
                 addRenderableWidget(w);
             }
         }
@@ -293,6 +327,42 @@ public final class RoomScreen extends TitleScreen {
         rebuild();
     }
 
+    private void startRecap() {
+        if (Recap.current.empty()) {
+            say(Component.translatable("stube.recap.empty"));
+            return;
+        }
+        recap = new RecapShow(locale());
+        mode = Mode.RECAP;
+        zoomGoal = zoom = 0;
+        rebuild();
+    }
+
+    private void turnPage(int by) {
+        if (!recap.step(by)) return;
+        minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.BOOK_PAGE_TURN, 1, 0.8f));
+        rebuild();
+    }
+
+    private void leaveShow() {
+        mode = Mode.MENU;
+        recap = null;
+        recapPhoto = false;
+        rebuild();
+    }
+
+    /** First click starts the music, the next one stops it. */
+    private void music() {
+        if (Music.on()) {
+            Music.stop();
+            say(Component.translatable("stube.music.stopped"));
+        } else {
+            Music.next();
+            say(Component.translatable("stube.music.now", Music.title()));
+        }
+        rebuild();
+    }
+
     private void classic() {
         Store.get().enabled = false;
         Store.get().save();
@@ -335,6 +405,16 @@ public final class RoomScreen extends TitleScreen {
         String id = t.id();
         if (id.equals("you")) {
             stage.waving = Util.getMillis() + 1600;
+        } else if (id.equals("recap")) {
+            startRecap();
+        } else if (id.equals("jukebox")) {
+            music();
+        } else if (id.startsWith("picture:")) {
+            int i = Integer.parseInt(id.substring(8));
+            if (Pictures.FRAMES[i].texture == null) return;
+            picture = i;
+            mode = Mode.PICTURE;
+            rebuild();
         } else if (id.equals("cushion")) {
             stage.petted = Util.getMillis() + 1800;
             minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.WOLF_SOUNDS.get(WolfSoundVariants.SoundSet.CLASSIC).ambientSound(), 1));
@@ -389,7 +469,9 @@ public final class RoomScreen extends TitleScreen {
         }
         // Coming back from another menu, the camera walks home first.
         Backdrop.home();
-        Backdrop.Shot shot = Backdrop.fly("home", new Backdrop.Shot(ex, ey, ez, yaw, pitch, (float) half));
+        Backdrop.Shot goal = new Backdrop.Shot(ex, ey, ez, yaw, pitch, (float) half);
+        Backdrop.Shot shot = mode == Mode.RECAP && stage.room != null ? goal : Backdrop.fly("home", goal);
+        if (mode == Mode.RECAP && stage.room != null) shot = Backdrop.tour(recap.corner(), aspect, (now % 600_000) / 1000f);
         projection = shot.projection(aspect);
         view = shot.view();
     }
@@ -451,6 +533,14 @@ public final class RoomScreen extends TitleScreen {
             return true;
         }
         for (var c : new ArrayList<>(children())) if (c.mouseClicked(e, twice)) { setFocused(c); return true; }
+        if (mode == Mode.RECAP) {
+            if (!recapPhoto && !recap.last()) turnPage(e.button() == 1 || e.x() < width * 0.25 ? -1 : 1);
+            return true;
+        }
+        if (mode == Mode.PICTURE) {
+            leaveShow();
+            return true;
+        }
         if (e.button() != 0 || mode == Mode.PHOTO) return false;
         if (mode == Mode.MENU) {
             if (onPlate(e.x(), e.y())) {
@@ -571,6 +661,18 @@ public final class RoomScreen extends TitleScreen {
             dive = null;
             return true;
         }
+        if (mode == Mode.RECAP && !recapPhoto) {
+            if (e.key() == InputConstants.KEY_RIGHT || !recap.last() && (e.key() == InputConstants.KEY_SPACE || e.key() == InputConstants.KEY_RETURN)) { turnPage(1); return true; }
+            if (e.key() == InputConstants.KEY_LEFT) { turnPage(-1); return true; }
+        }
+        if (mode == Mode.PICTURE && (e.key() == InputConstants.KEY_RIGHT || e.key() == InputConstants.KEY_LEFT)) {
+            Pictures.step(picture, e.key() == InputConstants.KEY_RIGHT ? 1 : -1);
+            return true;
+        }
+        if (e.key() == InputConstants.KEY_ESCAPE && (mode == Mode.RECAP || mode == Mode.PICTURE)) {
+            leaveShow();
+            return true;
+        }
         if (e.key() == InputConstants.KEY_ESCAPE && mode == Mode.REPLAY) {
             endReplay();
             return true;
@@ -604,6 +706,15 @@ public final class RoomScreen extends TitleScreen {
 
     @Override
     public void tick() {
+        if (stage.visit == null) stage.watchServers();
+        if (mode == Mode.RECAP && !recapPhoto && !HOLD_RECAP && recap.tick()) {
+            minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.BOOK_PAGE_TURN, 1, 0.8f));
+            rebuild();
+        }
+        if (recapPhoto && photoDrawn) {
+            Screenshot.grab(minecraft.gameDirectory, minecraft.getMainRenderTarget(), msg -> minecraft.execute(() -> say(msg)));
+            leaveShow();
+        }
         if (mode == Mode.REPLAY) stepReplay();
         if (dive != null && Util.getMillis() - diveStart > DIVE + 60) {
             Room.Target t = dive;
@@ -620,7 +731,7 @@ public final class RoomScreen extends TitleScreen {
         }
     }
 
-    @Override public void removed() {}
+    @Override public void removed() { ServerWatch.quiet(); }
     @Override public void added() { loaded = false; dive = null; }
 
     // ---------------------------------------------------------------- drawing
@@ -633,7 +744,7 @@ public final class RoomScreen extends TitleScreen {
         stage.update();
         followRoom();
         watchSpeed(lastFrame - before);
-        boolean free = mode != Mode.PHOTO && mode != Mode.TROPHIES && mode != Mode.REPLAY && dive == null && !overWidget(mx, my);
+        boolean free = mode != Mode.PHOTO && mode != Mode.TROPHIES && mode != Mode.REPLAY && mode != Mode.RECAP && mode != Mode.PICTURE && dive == null && !overWidget(mx, my);
         hover = dragging != null || !free ? null : pick(mx, my, mode == Mode.DECORATE);
         String hot = dragging != null ? dragging.id : hover == null ? null : hover.id();
         if (mode == Mode.MENU && hover != null && hover.prop().movable && hover.id().equals(hover.prop().id) && hover.trophy() == null) hot = null;
@@ -648,6 +759,17 @@ public final class RoomScreen extends TitleScreen {
         }
         if (mode == Mode.REPLAY) {
             caption(g);
+            return;
+        }
+        if (mode == Mode.RECAP) {
+            recap.render(g, font, width, height, recapPhoto);
+            for (var c : children()) if (c instanceof Renderable w) w.render(g, mx, my, delta);
+            if (recapPhoto) photoDrawn = true;
+            return;
+        }
+        if (mode == Mode.PICTURE) {
+            showPicture(g);
+            for (var c : children()) if (c instanceof Renderable w) w.render(g, mx, my, delta);
             return;
         }
         if (mode == Mode.PHOTO) {
@@ -685,6 +807,22 @@ public final class RoomScreen extends TitleScreen {
             markSeen(hover);
             if (!tip.isEmpty() && Util.getMillis() >= noticeUntil) info(g, tip);
         }
+    }
+
+    private void showPicture(GuiGraphics g) {
+        g.fill(0, 0, width, height, 0xB0000000);
+        Pictures.Frame f = Pictures.FRAMES[picture];
+        if (f.texture == null) return;
+        int h = height - 60, w = Math.round(h * f.ratio);
+        if (w > width - 40) {
+            w = width - 40;
+            h = Math.round(w / f.ratio);
+        }
+        int x = (width - w) / 2, y = (height - 34 - h) / 2 + 4;
+        g.fill(x - 5, y - 5, x + w + 5, y + h + 5, 0xFF2A1D13);
+        g.fill(x - 1, y - 1, x + w + 1, y + h + 1, 0xFFC9A263);
+        g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, f.texture, x, y, 0, 0, w, h, w, h);
+        if (f.file != null) g.drawString(font, f.file.replace(".png", ""), x, y + h + 8, 0xFFC9B69C, false);
     }
 
     /** Describes what the mouse points at, below the picture instead of on top of it. */
@@ -794,6 +932,7 @@ public final class RoomScreen extends TitleScreen {
                 var totals = TrophyTracker.totals;
                 if (stage.visit == null && t.trophy() == Trophy.DIAMOND && totals.diamonds() > 0) l.add(Component.translatable("stube.mined", totals.diamonds()).withStyle(ChatFormatting.AQUA));
                 if (stage.visit == null && t.trophy() == Trophy.DRAGON && totals.dragons() > 0) l.add(Component.translatable("stube.slain", totals.dragons()).withStyle(ChatFormatting.LIGHT_PURPLE));
+                if (stage.visit == null && t.trophy() == Trophy.JUKEBOX) l.add((Music.on() ? Music.title().copy() : Component.translatable("stube.music.click")).withStyle(ChatFormatting.AQUA));
                 if (t.trophy() == Trophy.CUP) l.add(Component.translatable("stube.hours", v.hours).withStyle(ChatFormatting.YELLOW));
             } else {
                 l.add(Component.literal("???").withStyle(ChatFormatting.GRAY));
@@ -811,6 +950,11 @@ public final class RoomScreen extends TitleScreen {
             } else if (i == stage.worlds.size() && stage.worldsLoaded) {
                 l.add(Component.translatable(stage.worldCount > i ? "stube.allworlds" : "selectWorld.create"));
             }
+        } else if (id.equals("recap")) {
+            l.add(Component.translatable("stube.recap").withStyle(ChatFormatting.GOLD));
+            l.add(Component.translatable("stube.recap.open").withStyle(ChatFormatting.GRAY));
+        } else if (id.startsWith("picture:")) {
+            if (Pictures.FRAMES[Integer.parseInt(id.substring(8))].texture != null) l.add(Component.translatable("stube.picture"));
         } else if (id.equals("you")) {
             l.add(Component.translatable("stube.you"));
         } else if (id.equals("books")) {
@@ -821,6 +965,9 @@ public final class RoomScreen extends TitleScreen {
             int i = Integer.parseInt(id.substring(7));
             if (i < stage.servers.size()) {
                 l.add(Component.literal(stage.servers.get(i).data.name).withStyle(ChatFormatting.GOLD));
+                var st = ServerWatch.status(stage.servers.get(i).data.ip);
+                if (st.state() == ServerWatch.State.ONLINE) l.add(Component.translatable("stube.online", st.online(), st.max()).withStyle(ChatFormatting.GREEN));
+                else if (st.state() == ServerWatch.State.OFFLINE) l.add(Component.translatable("stube.offline").withStyle(ChatFormatting.RED));
                 l.add(Component.translatable(minecraft.options.skipMultiplayerWarning ? "stube.join" : "menu.multiplayer").withStyle(ChatFormatting.GRAY));
             } else l.add(Component.translatable("menu.multiplayer"));
         }
