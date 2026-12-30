@@ -1,41 +1,93 @@
-# Stube
+<p align="center">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/brand/banner-still.webp">
+  <img src="docs/brand/banner.webp" width="100%" alt="Stube">
+</picture>
+</p>
 
-Your Minecraft main menu becomes a cozy 3D room that fills itself with everything you have achieved.
 
-**Minecraft 1.21.11 · Fabric · client only · needs Fabric API**
+<p align="center">A Fabric mod that turns your main menu into a cozy 3D room. It fills itself with everything you have achieved.</p>
 
-![The room in the evening](docs/evening.jpg)
+<p align="center">
+  <a href="CHANGELOG.md"><img src="docs/brand/changelog.webp" height="46" alt="Changelog"></a>
+  <a href="https://github.com/KecksKruemmel/stube/issues"><img src="docs/brand/issues.webp" height="46" alt="Issues"></a>
+  <a href="https://discord.gg/bPB3p9ranD"><img src="docs/brand/discord.webp" height="46" alt="Discord"></a>
+</p>
 
-| Day | Night |
-|---|---|
-| ![Day](docs/day.jpg) | ![Night](docs/night.jpg) |
+<p align="center">
+  <img alt="Minecraft" src="https://img.shields.io/badge/Minecraft-1.21.11-ff8a2f?style=flat-square&labelColor=0c0b10&logoColor=white">
+  <img alt="Fabric" src="https://img.shields.io/badge/Loader-Fabric-ff8a2f?style=flat-square&labelColor=0c0b10&logoColor=white">
+  <img alt="Side" src="https://img.shields.io/badge/Side-Client-ff8a2f?style=flat-square&labelColor=0c0b10&logoColor=white">
+  <img alt="Java" src="https://img.shields.io/badge/Java-21-ff8a2f?style=flat-square&labelColor=0c0b10&logoColor=white">
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-All%20rights%20reserved-ff8a2f?style=flat-square&labelColor=0c0b10&logoColor=white"></a>
+</p>
+
+<p align="center"><a href="README.de.md">Deutsche Version</a></p>
+
+<p align="center">
+  <img src="docs/evening.jpg" alt="The room in the evening">
+</p>
 
 ## What it does
 
-* **Worlds on the shelf:** every singleplayer world stands there as a small model of the place where you last paused. Click it, the camera flies in and the world loads. Worlds you have not opened with Stube yet show their normal icon.
-* **19 trophies:** dragon head, elytra, trident, netherite armor, a wolf, an aquarium and more appear once you have earned them. Point at them to see when and where.
-* **Old saves count:** advancements and play time are read from all your existing worlds on the first start.
-* **Servers on the door:** the first six servers of your list hang there as posters. Click to join.
-* **You on the sofa:** your own skin, looking at the mouse. Between 23:00 and 6:00 you are asleep.
-* **Real light:** day, evening and night follow your clock. Snow in winter, fireworks on New Year's Eve and New Year's Day.
-* **Decorate:** drag furniture with the mouse, rotate with the mouse wheel or R, change wall, floor, fabric and light. Undo with the button or Ctrl+Z.
-* **Shaders:** sun shafts, floor reflections, bloom, contact shadows and real firelight. Full, light or off in Decorate. The quality lowers itself if the menu stutters.
-* **Time lapse:** the room empties and every trophy returns in the order you earned it.
-* **Photo:** saves a clean picture without buttons to the screenshots folder.
-* **Share and visit:** copies your room as text. A friend copies it and presses Visit room.
+**Worlds on the shelf.** Every singleplayer world stands there as a small model of the place where you last paused. Click it, the camera flies in and the world loads. Worlds you have not opened with Stube yet show their normal icon.
 
-Mouse wheel zooms in the normal menu. **Classic menu** switches back to the vanilla title screen, the Stube button there brings the room back.
+**19 trophies.** Dragon head, elytra, trident, netherite armor, a wolf, an aquarium and more appear once you have earned them. Point at them to see when and where. Old saves count too: advancements and play time are read from all your existing worlds on the first start.
 
-Shader packs from Iris only affect worlds, not menus, so the room brings its own shaders. With Iris installed the menu gets a button that opens its shader pack list.
+![Trophies on the shelf](docs/shelf.jpg)
+
+**Servers on the door.** The first six servers of your list hang there as posters. Click to join.
+
+**You on the sofa.** Your own skin, looking at the mouse. Between 23:00 and 6:00 you are asleep.
+
+## Day and night
+
+Day, evening and night follow your clock. It snows in winter, and there are fireworks on New Year's Eve and New Year's Day.
+
+<img src="docs/day.jpg" alt="Day" width="49%"> <img src="docs/night.jpg" alt="Night" width="49%">
+
+## Decorate
+
+Drag furniture with the mouse, rotate it with the mouse wheel or **R**, and change wall, floor, fabric and light. Undo with the button or **Ctrl+Z**.
+
+![Decorate](docs/decorate.jpg)
+
+## Shaders
+
+The room has its own: sun shafts, floor reflections, bloom, contact shadows and firelight. Set them to full, light or off in Decorate. The quality lowers itself if the menu stutters.
+
+Shader packs from [Iris](https://modrinth.com/mod/iris) only affect worlds, not menus. With Iris installed the menu gets a button that opens its shader pack list.
+
+## More
+
+| Button | What it does |
+|---|---|
+| Time lapse | The room empties and every trophy returns in the order you earned it |
+| Photo | Saves a clean picture without buttons to the screenshots folder |
+| Share room | Copies your room as text |
+| Visit room | Shows the room of a friend whose text you copied |
+| Classic menu | Back to the vanilla title screen. The Stube button there brings the room back |
+
+The mouse wheel zooms.
+
+## Installing
+
+You need Minecraft 1.21.11, the [Fabric Loader](https://fabricmc.net/use/) and [Fabric API](https://modrinth.com/mod/fabric-api). Drop the jar into your `mods` folder next to Fabric API. The mod only runs on the client, servers do not need it. English and German.
 
 ## Privacy
 
 Everything stays in `config/stube`. The room code contains your player name, hours, furniture, and trophies with their dates. It never contains server addresses or world names.
 
-## Build
+## Building
+
+You need JDK 21.
 
 ```
 ./gradlew build
 ```
 
-The jar is in `build/libs`. `./gradlew runClientGameTest` plays through the whole flow in the real game and takes screenshots.
+The jar ends up in `build/libs/`. `./gradlew runClientGameTest` starts a client that plays through the whole menu and takes screenshots.
+
+## License
+
+All rights reserved, see [LICENSE](LICENSE).
