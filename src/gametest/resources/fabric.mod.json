@@ -1,0 +1,2 @@
+{ "schemaVersion": 1, "id": "stube-test", "version": "1.0.0", "name": "Stube Test", "environment": "client",
+  "entrypoints": { "fabric-client-gametest": ["de.keckskruemmel.stubetest.RoomTest"] } }

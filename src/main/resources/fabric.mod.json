@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "stube",
+  "version": "${version}",
+  "name": "Stube",
+  "description": "Your main menu is a cozy 3D room that fills itself with everything you have achieved.",
+  "authors": ["KecksKruemmel"],
+  "license": "All-Rights-Reserved",
+  "icon": "assets/stube/icon.png",
+  "environment": "client",
+  "entrypoints": { "client": ["de.keckskruemmel.stube.StubeClient"] },
+  "mixins": [{ "config": "stube.client.mixins.json", "environment": "client" }],
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

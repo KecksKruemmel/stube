@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "de.keckskruemmel.stube.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["ClientAdvancementsMixin", "MinecraftMixin", "PictureRendererAccessor"],
+  "injectors": { "defaultRequire": 1 }
+}

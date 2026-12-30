@@ -1,0 +1,48 @@
+plugins {
+    id 'fabric-loom' version "${loom_version}"
+}
+version = project.mod_version + '+' + project.minecraft_version
+group = project.maven_group
+base { archivesName = project.archives_base_name }
+
+loom {
+    splitEnvironmentSourceSets()
+    mods { stube { sourceSet sourceSets.main; sourceSet sourceSets.client } }
+}
+
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = 'stube-test'
+        enableGameTests = false
+        enableClientGameTests = true
+        eula = true
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+    productionRuntimeMods "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') { expand 'version': project.version }
+}
+tasks.withType(JavaCompile).configureEach { it.options.release = 21 }
+java {
+    withSourcesJar()
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+jar { from('LICENSE') { rename { "${it}_stube" } } }
+
+loom.runs.configureEach { vmArgs '-XX:ActiveProcessorCount=5', '-Dfabric.client.gametest.disableNetworkSynchronizer=true', '-Xmx3G'; programArgs '--username', 'KecksKruemmel' }
+
+// Starts the finished jar like a normal launcher would
+tasks.register('prodClient', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+    jvmArgs.add('-Xmx2G')
+}
