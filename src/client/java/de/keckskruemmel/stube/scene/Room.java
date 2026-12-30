@@ -89,6 +89,32 @@ public final class Room {
     private static String b(String s) { return "block/" + s; }
     private static Style pick(Style[] a, int i) { return a[Math.floorMod(i, a.length)]; }
 
+    private static final float[][] BLOCKED = {{SHELF_X - 0.08f, 0, SHELF_X + COLS * CELL_W + 0.08f, SHELF_DEPTH + 0.01f, 0}, {7.85f, 2.08f, W, 4.32f, 0}, {0.28f, 0, 1.98f, 0.17f, 0}, {6.57f, 0, 8.8f, 0.2f, 1.2f}};
+
+    /** Keeps furniture inside the walls and out of shelf, fireplace, door and curtains. */
+    public static void fit(Prop p) {
+        double a = Math.toRadians(p.place.yaw), c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+        float hw = p.halfW, hd = p.halfD;
+        switch (p.id) { case "armor" -> hw = 0.63f; case "cushion" -> hd = 0.8f; case "plant" -> hw = hd = 0.25f; case "sofa" -> hd = 0.6f; case "rug" -> hw = 1.84f; default -> {} }
+        float ex = (float) (hw * c + hd * s), ez = (float) (hw * s + hd * c);
+        for (int round = 0; round < 3; round++) {
+            p.place.x = Math.clamp(p.place.x, Math.min(ex + 0.1f, W / 2), Math.max(W - ex - 0.1f, W / 2));
+            p.place.z = Math.clamp(p.place.z, Math.min(ez + 0.1f, D / 2), Math.max(D - ez - 0.1f, D / 2));
+            for (float[] r : BLOCKED) {
+                if (p.height < r[4]) continue;
+                float px = Math.min(p.place.x + ex - r[0], r[2] - p.place.x + ex), pz = r[3] - (p.place.z - ez), pz2 = p.place.z + ez - r[1];
+                if (px <= 0 || pz <= 0 || pz2 <= 0) continue;
+                boolean fire = r[1] > 0;
+                if (fire) {
+                    float left = p.place.x + ex - r[0];
+                    if (left <= Math.min(pz, pz2)) p.place.x -= left;
+                    else if (pz <= pz2) p.place.z += pz;
+                    else p.place.z -= pz2;
+                } else p.place.z += pz;
+            }
+        }
+    }
+
     private Prop fixed(String id, Geo g) {
         Prop p = new Prop(id, g, false, new Store.Place(0, 0, 0), 0, 0, 0);
         props.add(p);
@@ -152,16 +178,17 @@ public final class Room {
         g.box(trim, 0xFFFFFF, mx - 0.035, wy0, -0.2, mx + 0.035, wy1, -0.12);
         g.box(trim, 0xFFFFFF, wx0, my - 0.035, -0.2, wx1, my + 0.035, -0.12);
         // Curtains with folds
-        g.box(log, 0xFFFFFF, wx0 - 0.45, 3.3, 0.1, wx1 + 0.45, 3.36, 0.16);
+        g.box(log, 0xFFFFFF, wx0 - 0.18, 3.3, 0.1, wx1 + 0.45, 3.36, 0.16);
         String cloth = b(pick(SOFAS, view.sofa).sprite);
         int cc = pick(SOFAS, view.sofa).rgb;
         for (int side = 0; side < 2; side++) for (int i = 0; i < 4; i++) {
-            double x = side == 0 ? wx0 - 0.4 + i * 0.11 : wx1 + 0.4 - (i + 1) * 0.11;
-            g.box(cloth, cc, x, 1.05, (i & 1) == 0 ? 0.08 : 0.11, x + 0.11, 3.32, (i & 1) == 0 ? 0.15 : 0.2);
+            // The left one is narrower, the shelf needs the space.
+            double fw = side == 0 ? 0.055 : 0.11, x = side == 0 ? wx0 - 0.18 + i * fw : wx1 + 0.4 - (i + 1) * fw;
+            g.box(cloth, cc, x, 1.31, (i & 1) == 0 ? 0.08 : 0.11, x + fw, 3.32, (i & 1) == 0 ? 0.15 : 0.2);
         }
 
         // Ceiling lantern
-        g.box(b("dark_oak_planks"), 0x776655, 3.03, 3.55, 4.28, 3.07, H - 0.2, 4.32);
+        g.box(b("dark_oak_planks"), 0x776655, 3.03, 3.55, 4.28, 3.07, H, 4.32);
         g.shadow(false).step(0.5f);
         g.box(trim, 0xFFFFFF, 2.85, 3.5, 4.1, 3.25, 3.56, 4.5).box(trim, 0xFFFFFF, 2.87, 3.12, 4.12, 3.23, 3.16, 4.48);
         for (int i = 0; i < 4; i++) {
@@ -259,8 +286,8 @@ public final class Room {
         }
         targets.add(new Target("books", p, null, new float[]{x0, 0.05f, 0.1f, x1, CELL_Y - 0.04f, SHELF_DEPTH}));
 
-        if (view.has(Trophy.DRAGON)) spots.add(new Spot(p, Trophy.DRAGON, Items.DRAGON_HEAD, 4.6f, 3.32f, 0.5f, 0, 0, 1.1f, false));
-        targets.add(new Target("dragon", p, Trophy.DRAGON, new float[]{3.95f, 2.95f, 0.05f, 5.25f, 3.9f, 1.2f}));
+        if (view.has(Trophy.DRAGON)) spots.add(new Spot(p, Trophy.DRAGON, Items.DRAGON_HEAD, 4.6f, 2.955f, 0.5f, 0, 0, 1.1f, false));
+        targets.add(new Target("dragon", p, Trophy.DRAGON, new float[]{4.15f, 2.65f, 0.05f, 5.05f, 3.65f, 1.74f}));
     }
 
     private void door() {
@@ -317,17 +344,17 @@ public final class Room {
         Trophy[] t = {Trophy.ELYTRA, Trophy.TRIDENT, Trophy.HERO};
         Item[] item = {Items.ELYTRA, Items.TRIDENT, Items.SHIELD};
         for (int i = 0; i < 3; i++) {
-            double z = 0.85 + i * 1.34;
-            g.box(wood, 0xE9D9C4, 0, 1.75, z - 0.55, 0.05, 2.95, z + 0.55);
-            g.box(dark, 0xFFFFFF, 0, 1.67, z - 0.63, 0.09, 1.75, z + 0.63).box(dark, 0xFFFFFF, 0, 2.95, z - 0.63, 0.09, 3.03, z + 0.63);
-            g.box(dark, 0xFFFFFF, 0, 1.75, z - 0.63, 0.09, 2.95, z - 0.55).box(dark, 0xFFFFFF, 0, 1.75, z + 0.55, 0.09, 2.95, z + 0.63);
-            g.box(b("gold_block"), 0xFFFFFF, 0.05, 1.8, z - 0.14, 0.07, 1.87, z + 0.14);
+            double z = 0.72 + i * 1.08;
+            g.box(wood, 0xE9D9C4, 0, 2.05, z - 0.42, 0.05, 3.25, z + 0.42);
+            g.box(dark, 0xFFFFFF, 0, 1.97, z - 0.50, 0.09, 2.05, z + 0.50).box(dark, 0xFFFFFF, 0, 3.25, z - 0.50, 0.09, 3.33, z + 0.50);
+            g.box(dark, 0xFFFFFF, 0, 2.05, z - 0.50, 0.09, 3.25, z - 0.42).box(dark, 0xFFFFFF, 0, 2.05, z + 0.42, 0.09, 3.25, z + 0.50);
+            g.box(b("gold_block"), 0xFFFFFF, 0.05, 2.1, z - 0.14, 0.07, 2.17, z + 0.14);
         }
         Prop p = fixed("wall", g);
         for (int i = 0; i < 3; i++) {
-            float z = 0.85f + i * 1.34f;
-            if (view.has(t[i])) spots.add(new Spot(p, t[i], item[i], 0.12f, 2.38f, z, 90, 0, 1.0f, false));
-            targets.add(new Target(t[i].key(), p, t[i], new float[]{0, 1.67f, z - 0.63f, 0.3f, 3.03f, z + 0.63f}));
+            float z = 0.72f + i * 1.08f;
+            if (view.has(t[i])) spots.add(new Spot(p, t[i], item[i], 0.12f, 2.68f, z, 90, 0, 0.85f, false));
+            targets.add(new Target(t[i].key(), p, t[i], new float[]{0, 1.97f, z - 0.50f, 0.3f, 3.33f, z + 0.50f}));
         }
     }
 
@@ -364,7 +391,8 @@ public final class Room {
         g.box(c, rgb, -0.98, 0.54, -0.28, -0.02, 1.0, -0.17).box(c, rgb, 0.02, 0.54, -0.28, 0.98, 1.0, -0.17);
         g.box(c, rgb, -1.28, 0.36, -0.5, -1.03, 0.74, 0.5).box(c, rgb, 1.03, 0.36, -0.5, 1.28, 0.74, 0.5);
         g.box(b("white_wool"), 0xE9DCC3, 0.62, 0.53, -0.16, 0.98, 0.88, -0.03);
-        movable("sofa", g, 1.28f, 1.08f, 0.5f, null);
+        Prop p = movable("sofa", g, 1.28f, 1.08f, 0.5f, null);
+        targets.add(new Target("you", p, null, new float[]{-0.74f, 0.5f, -0.3f, -0.1f, 1.85f, 0.45f}));
     }
 
     private void table() {
@@ -397,13 +425,13 @@ public final class Room {
         double w = 1.05, d = 0.32;
         g.box(wood, 0xFFFFFF, -w, 0, -d, w, 0.5, d);
         for (int i = 0; i < 3; i++) g.box(b("spruce_planks"), 0xE9D9C4, -w + 0.06 + i * 0.67, 0.08, d, -w + 0.68 + i * 0.67, 0.42, d + 0.02).box(b("gold_block"), 0xFFFFFF, -w + 0.34 + i * 0.67, 0.23, d + 0.02, -w + 0.4 + i * 0.67, 0.27, d + 0.045);
-        g.box(in, 0x3D4A5C, -w + 0.05, 0.5, -d, w - 0.05, 1.85, -d + 0.04, Geo.SOUTH);
+        g.box(in, 0x3D4A5C, -w + 0.05, 0.5, -d, w - 0.05, 1.85, -d + 0.04, Geo.SOUTH | Geo.NORTH);
         for (int i = 0; i < 4; i++) {
             double x = (i & 1) == 0 ? -w : w - 0.05, z = (i & 2) == 0 ? -d : d - 0.05;
             g.box(wood, 0xFFFFFF, x, 0.5, z, x + 0.05, 1.85, z + 0.05);
         }
         g.box(wood, 0xFFFFFF, -w - 0.03, 1.85, -d - 0.03, w + 0.03, 1.95, d + 0.03);
-        g.shadow(false).box(b("light_blue_stained_glass"), 0xFFFFFF, -w + 0.05, 1.14, -d + 0.04, w - 0.05, 1.17, d - 0.04, Geo.SOUTH);
+        g.shadow(false);
         g.box(b("quartz_block_bottom"), 0xCFE4EE, -w + 0.05, 1.14, -d + 0.04, w - 0.05, 1.165, d - 0.05, Geo.UP | Geo.DOWN | Geo.SOUTH);
         g.box(in, 0x3D4A5C, -w + 0.05, 0.5, -d + 0.04, w - 0.05, 0.515, d - 0.05, Geo.UP);
         g.glow(1).box(b("white_concrete"), 0xFFF0CC, -w + 0.12, 1.825, 0.1, w - 0.12, 1.848, 0.16).glow(0);
@@ -447,10 +475,10 @@ public final class Room {
         g.box(b("sand"), 0xFFFFFF, -0.55, 0.5, -0.21, 0.55, 0.57, 0.21);
         g.shadow(false);
         g.box(dark, 0xFFFFFF, -0.58, 1.08, -0.24, 0.58, 1.13, 0.24);
-        g.box(b("brain_coral_block"), 0xFFFFFF, 0.2, 0.57, -0.1, 0.38, 0.7, 0.06).box(b("tube_coral_block"), 0xFFFFFF, 0.3, 0.7, -0.06, 0.38, 0.84, 0.02).box(b("horn_coral_block"), 0xFFFFFF, -0.42, 0.57, -0.08, -0.3, 0.72, 0.04);
-        for (int i = 0; i < 3; i++) g.box(b("dried_kelp_side"), 0x86C86A, -0.12 + i * 0.09, 0.57, -0.12 + i * 0.05, -0.09 + i * 0.09, 0.82 + i * 0.07, -0.09 + i * 0.05);
+        g.box(b("brain_coral_block"), 0xFFFFFF, 0.2, 0.57, -0.18, 0.38, 0.7, -0.02).box(b("tube_coral_block"), 0xFFFFFF, 0.3, 0.7, -0.14, 0.38, 0.84, -0.06).box(b("horn_coral_block"), 0xFFFFFF, -0.42, 0.57, -0.16, -0.3, 0.72, -0.04);
+        for (int i = 0; i < 3; i++) g.box(b("dried_kelp_side"), 0x86C86A, -0.12 + i * 0.09, 0.57, -0.2 + i * 0.05, -0.09 + i * 0.09, 0.82 + i * 0.07, -0.17 + i * 0.05);
         g.glow(1).box(b("white_concrete"), 0xD8F6FF, -0.5, 1.065, -0.05, 0.5, 1.08, 0.05).glow(0);
-        g.box(b("light_blue_concrete"), 0x5B93B8, -0.55, 0.57, -0.23, 0.55, 1.08, -0.22, Geo.SOUTH);
+        g.box(b("light_blue_concrete"), 0x5B93B8, -0.55, 0.57, -0.23, 0.55, 1.08, -0.22);
         g.translucent(true).glow(1).box(b("water_still"), 0x5FA8F0, -0.56, 0.52, -0.21, 0.56, 1.05, 0.22, Geo.SOUTH | Geo.EAST | Geo.WEST | Geo.UP);
         movable("aquarium", g, 0.6f, 1.13f, 0.27f, Trophy.FISH);
     }
@@ -466,8 +494,8 @@ public final class Room {
         Geo g = new Geo().step(0.25f);
         g.box(b("smooth_stone"), 0xFFFFFF, -0.34, 0, -0.34, 0.34, 0.07, 0.34);
         String o = b("stripped_oak_log");
-        g.box(o, 0xE0C8A0, -0.14, 0.07, -0.05, -0.05, 0.75, 0.05).box(o, 0xE0C8A0, 0.05, 0.07, -0.05, 0.14, 0.75, 0.05).box(o, 0xE0C8A0, -0.3, 1.3, -0.05, 0.3, 1.4, 0.05).box(o, 0xE0C8A0, -0.05, 0.75, -0.05, 0.05, 1.75, 0.05);
-        movable("armor", g, 0.45f, 2.0f, 0.36f, Trophy.NETHERITE);
+        g.box(o, 0xE0C8A0, -0.14, 0.07, -0.05, -0.05, 0.75, 0.05).box(o, 0xE0C8A0, 0.05, 0.07, -0.05, 0.14, 0.75, 0.05).box(o, 0xE0C8A0, -0.3, 1.3, -0.05, 0.3, 1.4, 0.05).box(o, 0xE0C8A0, -0.05, 0.75, -0.05, 0.05, 1.5, 0.05).box(b("dark_oak_planks"), 0x8A7A6A, -0.21, 1.5, -0.2, 0.21, 1.92, 0.2);
+        movable("armor", g, 0.45f, 2.2f, 0.36f, Trophy.NETHERITE);
     }
 
     private void bed() {

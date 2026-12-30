@@ -7,6 +7,7 @@ import de.keckskruemmel.stube.data.Store;
 import de.keckskruemmel.stube.data.Trophy;
 import de.keckskruemmel.stube.data.TrophyTracker;
 import de.keckskruemmel.stube.render.RoomRenderState;
+import de.keckskruemmel.stube.render.RoomRenderer;
 import de.keckskruemmel.stube.render.Stage;
 import de.keckskruemmel.stube.scene.Prop;
 import de.keckskruemmel.stube.scene.Room;
@@ -27,6 +28,11 @@ import net.minecraft.client.gui.screens.options.OptionsScreen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.entity.animal.wolf.WolfSoundVariants;
+import com.mojang.realmsclient.RealmsMainScreen;
+import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
@@ -40,21 +46,37 @@ import org.joml.Vector3f;
 import org.joml.Vector4f;
 
 import java.text.DateFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Optional;
+import java.util.Locale;
+import java.util.Map;
 
 /** The main menu. Extends the title screen, so other mods still recognise it as one. */
 public final class RoomScreen extends TitleScreen {
-    private enum Mode { MENU, DECORATE, TROPHIES, PHOTO }
+    private enum Mode { MENU, DECORATE, TROPHIES, PHOTO, REPLAY }
 
     private static final Component COPYRIGHT = Component.translatable("title.credits");
     private final Stage stage = Stage.INSTANCE;
     private Mode mode = Mode.MENU;
     private Room.Target hover;
     private Prop dragging;
-    private float grabX, grabZ;
+    private float grabX, grabY, grabZ;
+    private Room.Target pressed;
+    private double pressX, pressY, scrolled;
+    /** Flight into a world model before it loads. */
+    private Room.Target dive;
+    private long diveStart;
+    private record Look(Map<String, Store.Place> furniture, int wall, int floor, int sofa) {}
+    private static final ArrayDeque<Look> UNDO = new ArrayDeque<>();
+    private List<Trophy> timeline = List.of();
+    private int timelineAt;
+    private long timelineNext;
+    private float slow;
+    private int slowFrames;
     private float zoom, zoomGoal, lookX, lookY;
     private long lastFrame;
     private boolean photoDrawn;
@@ -62,6 +84,7 @@ public final class RoomScreen extends TitleScreen {
     private String notice = "";
     private long noticeUntil;
     private boolean loaded;
+    private static boolean vanillaInit;
 
     public RoomScreen() { super(false); }
 
@@ -71,15 +94,21 @@ public final class RoomScreen extends TitleScreen {
     protected void init() {
         if (!loaded) {
             loaded = true;
+            stage.replay = Long.MAX_VALUE;
             stage.refresh();
             stage.markDirty();
+            if (!vanillaInit) {
+                vanillaInit = true;
+                // Iris prepares its shader pack from the vanilla title screen.
+                if (FabricLoader.getInstance().isModLoaded("iris")) super.init();
+            }
         }
         build();
     }
 
     private void build() {
         clearWidgets();
-        if (mode == Mode.PHOTO) return;
+        if (mode == Mode.PHOTO || mode == Mode.TROPHIES || mode == Mode.REPLAY) return;
         List<AbstractWidget> row = new ArrayList<>();
         if (mode == Mode.DECORATE) {
             Store s = Store.get();
@@ -87,11 +116,15 @@ public final class RoomScreen extends TitleScreen {
             row.add(button(choice("stube.floor", "stube.floor." + Room.FLOORS[Math.floorMod(s.floor, Room.FLOORS.length)].id()), b -> style(() -> s.floor = next(s.floor, Room.FLOORS.length))));
             row.add(button(choice("stube.fabric", "color.minecraft." + color(s.sofa)), b -> style(() -> s.sofa = next(s.sofa, Room.SOFAS.length))));
             row.add(button(choice("stube.light", "stube.light." + Math.floorMod(s.light, 4)), b -> style(() -> s.light = next(s.light, 4))));
+            row.add(button(choice("stube.shader", "stube.shader." + Mth.clamp(s.shader, 0, 2)), b -> { s.shader = (Math.floorMod(s.shader, 3) + 2) % 3; s.autoQuality = false; RoomRenderer.chosen(); s.save(); rebuild(); }));
             row.add(button(Component.translatable("stube.reset"), b -> style(() -> s.furniture.clear())));
-            row.add(button(Component.translatable("gui.done"), b -> { mode = Mode.MENU; rebuildWidgets(); }));
+            AbstractWidget undo = button(Component.translatable("stube.undo"), b -> undo());
+            undo.active = !UNDO.isEmpty();
+            row.add(undo);
+            row.add(button(Component.translatable("gui.done"), b -> { mode = Mode.MENU; rebuild(); }));
         } else if (stage.visit != null) {
             row.add(button(Component.translatable("stube.photo"), b -> photo()));
-            row.add(button(Component.translatable("stube.home"), b -> { stage.visit = null; stage.markDirty(); rebuildWidgets(); }));
+            row.add(button(Component.translatable("stube.home"), b -> { stage.visit = null; stage.markDirty(); rebuild(); }));
         } else {
             row.add(button(Component.translatable("menu.singleplayer"), b -> minecraft.setScreen(new SelectWorldScreen(this))));
             AbstractWidget multi = button(Component.translatable("menu.multiplayer"), b -> multiplayer());
@@ -99,22 +132,39 @@ public final class RoomScreen extends TitleScreen {
             row.add(multi);
             row.add(button(Component.translatable("menu.options"), b -> minecraft.setScreen(new OptionsScreen(this, minecraft.options))));
             if (FabricLoader.getInstance().isModLoaded("modmenu")) row.add(button(Component.translatable("stube.mods"), b -> openModMenu()));
-            row.add(button(Component.translatable("stube.decorate"), b -> { mode = Mode.DECORATE; zoomGoal = 0; rebuildWidgets(); }));
+            row.add(button(Component.translatable("stube.decorate"), b -> { mode = Mode.DECORATE; zoomGoal = 0; rebuild(); }));
             row.add(button(Component.translatable("menu.quit"), b -> minecraft.stop()));
 
-            int y = 8;
-            for (AbstractWidget w : List.of(
+            List<AbstractWidget> side = new ArrayList<>(List.of(
                 button(Component.translatable("stube.photo"), b -> photo()),
+                button(Component.translatable("stube.replay"), b -> replay()),
                 button(Component.translatable("stube.share"), b -> share()),
                 button(Component.translatable("stube.visit"), b -> visit()),
-                button(Component.translatable("stube.classic"), b -> classic()))) {
-                w.setWidth(72);
+                button(Component.translatable("menu.online"), b -> minecraft.setScreen(new RealmsMainScreen(this)))));
+            side.get(4).active = minecraft.allowsMultiplayer();
+            if (FabricLoader.getInstance().isModLoaded("iris")) side.add(button(Component.translatable("stube.packs"), b -> openIris()));
+            side.add(button(Component.translatable("stube.classic"), b -> classic()));
+            int y = 8, sw = 72;
+            for (AbstractWidget w : side) sw = Math.max(sw, font.width(w.getMessage()) + 12);
+            for (AbstractWidget w : side) {
+                w.setWidth(sw);
                 w.setHeight(16);
-                w.setPosition(width - 80, y);
+                w.setPosition(width - sw - 8, y);
                 y += 19;
                 addRenderableWidget(w);
             }
         }
+        int need = 0;
+        for (AbstractWidget w : row) need += font.width(w.getMessage()) + 14;
+        rows = need > width - 16 ? 2 : 1;
+        int first = rows == 2 ? (row.size() + 1) / 2 : row.size();
+        layout(row.subList(0, first), height - 34 - (rows - 1) * 22);
+        if (rows == 2) layout(row.subList(first, row.size()), height - 34);
+    }
+
+    private int rows = 1;
+
+    private void layout(List<AbstractWidget> row, int y) {
         int gap = 4, max = (width - 16 - gap * (row.size() - 1)) / row.size(), total = -gap;
         for (AbstractWidget w : row) {
             w.setWidth(Mth.clamp(font.width(w.getMessage()) + 18, Math.min(64, max), max));
@@ -122,11 +172,14 @@ public final class RoomScreen extends TitleScreen {
         }
         int x = (width - total) / 2;
         for (AbstractWidget w : row) {
-            w.setPosition(x, height - 34);
+            w.setPosition(x, y);
             x += w.getWidth() + gap;
             addRenderableWidget(w);
         }
     }
+
+    /** Goes through the full init, so buttons of other mods come back too. */
+    private void rebuild() { init(width, height); }
 
     private static int next(int v, int n) { return (Math.floorMod(v, n) + 1) % n; }
 
@@ -141,11 +194,32 @@ public final class RoomScreen extends TitleScreen {
 
     private SmallButton button(Component text, java.util.function.Consumer<SmallButton> action) { return new SmallButton(0, 0, 80, 20, text, action); }
 
+    private void remember() {
+        Store s = Store.get();
+        Map<String, Store.Place> copy = new LinkedHashMap<>();
+        s.furniture.forEach((k, v) -> copy.put(k, v.copy()));
+        UNDO.push(new Look(copy, s.wall, s.floor, s.sofa));
+        if (UNDO.size() > 30) UNDO.removeLast();
+    }
+
+    private void undo() {
+        if (UNDO.isEmpty()) return;
+        Look l = UNDO.pop();
+        Store s = Store.get();
+        s.furniture.clear();
+        l.furniture.forEach(s::put);
+        s.wall = l.wall; s.floor = l.floor; s.sofa = l.sofa;
+        s.save();
+        stage.markDirty();
+        rebuild();
+    }
+
     private void style(Runnable change) {
+        remember();
         change.run();
         Store.get().save();
         stage.markDirty();
-        rebuildWidgets();
+        rebuild();
     }
 
     private void say(Component text) {
@@ -168,6 +242,56 @@ public final class RoomScreen extends TitleScreen {
         }
     }
 
+    private void openIris() {
+        try {
+            Class<?> api = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
+            minecraft.setScreen((Screen) api.getMethod("openMainIrisScreenObj", Object.class).invoke(api.getMethod("getInstance").invoke(null), this));
+        } catch (ReflectiveOperationException e) {
+            StubeClient.LOG.warn("Could not open the Iris screen", e);
+        }
+    }
+
+    /** Empties the room and lets every trophy come back in the order it was earned. */
+    private void replay() {
+        Store s = Store.get();
+        timeline = java.util.Arrays.stream(Trophy.values()).filter(t -> s.unlock(t) != null).sorted(Comparator.comparingLong(t -> s.unlock(t).time)).toList();
+        if (timeline.isEmpty()) {
+            say(Component.translatable("stube.replay.empty"));
+            return;
+        }
+        timelineAt = -1;
+        timelineNext = 0;
+        stage.replay = -1;
+        stage.markDirty();
+        mode = Mode.REPLAY;
+        zoomGoal = 0;
+        rebuild();
+    }
+
+    private void stepReplay() {
+        long now = Util.getMillis();
+        if (!stage.idle() || stage.room == null) return;
+        if (timelineNext == 0) timelineNext = now + 900;
+        if (now < timelineNext) return;
+        if (timelineAt + 1 >= timeline.size()) {
+            endReplay();
+            return;
+        }
+        // Trophies with the same date arrive together.
+        stage.replay = Store.get().unlock(timeline.get(++timelineAt)).time;
+        while (timelineAt + 1 < timeline.size() && Store.get().unlock(timeline.get(timelineAt + 1)).time <= stage.replay) timelineAt++;
+        stage.markDirty();
+        timelineNext = now + (timelineAt + 1 == timeline.size() ? 3500 : 650);
+        minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.8f + 0.6f * timelineAt / timeline.size()));
+    }
+
+    private void endReplay() {
+        stage.replay = Long.MAX_VALUE;
+        stage.markDirty();
+        mode = Mode.MENU;
+        rebuild();
+    }
+
     private void classic() {
         Store.get().enabled = false;
         Store.get().save();
@@ -178,7 +302,7 @@ public final class RoomScreen extends TitleScreen {
         mode = Mode.PHOTO;
         photoDrawn = false;
         zoomGoal = zoom = 0;
-        rebuildWidgets();
+        rebuild();
     }
 
     private void share() {
@@ -194,7 +318,7 @@ public final class RoomScreen extends TitleScreen {
         }
         stage.visit = RoomView.of(code);
         stage.markDirty();
-        rebuildWidgets();
+        rebuild();
     }
 
     /** Pointing at a new trophy once is enough to remove its tag. */
@@ -208,11 +332,16 @@ public final class RoomScreen extends TitleScreen {
     private void click(Room.Target t) {
         if (stage.visit != null) return;
         String id = t.id();
-        if (id.startsWith("world:")) {
+        if (id.equals("you")) {
+            stage.waving = Util.getMillis() + 1600;
+        } else if (id.equals("cushion")) {
+            stage.petted = Util.getMillis() + 1800;
+            minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.WOLF_SOUNDS.get(WolfSoundVariants.SoundSet.CLASSIC).ambientSound(), 1));
+        } else if (id.startsWith("world:")) {
             int i = Integer.parseInt(id.substring(6));
             if (i < stage.worlds.size()) {
                 LevelSummary s = stage.worlds.get(i).summary;
-                if (s.primaryActionActive()) minecraft.createWorldOpenFlows().openWorld(s.getLevelId(), () -> minecraft.setScreen(new RoomScreen()));
+                if (s.primaryActionActive() && minecraft.getLevelSource().levelExists(s.getLevelId())) minecraft.createWorldOpenFlows().openWorld(s.getLevelId(), () -> minecraft.setScreen(new RoomScreen()));
                 else minecraft.setScreen(new SelectWorldScreen(this));
             } else if (i == stage.worlds.size() && stage.worldsLoaded) {
                 if (stage.worldCount > i) minecraft.setScreen(new SelectWorldScreen(this));
@@ -244,11 +373,24 @@ public final class RoomScreen extends TitleScreen {
         // Narrow windows get a wider lens, so both side walls stay visible.
         double half = Math.max(Math.toRadians(46) / 2, Math.atan(Math.tan(Math.toRadians(36.5)) / aspect));
         half = Mth.lerp(zoom, half, Math.toRadians(8.5));
-
-        projection = new Matrix4f().perspective((float) half * 2, aspect, 0.1f, 60);
         float yaw = lookX * (3.5f + 23 * zoom), pitch = 8.5f + lookY * (2 + 13 * zoom);
-        view = new Matrix4f().rotateX((float) Math.toRadians(pitch)).rotateY((float) Math.toRadians(yaw)).translate(-(4.5f + lookX * 0.45f), -(2.62f - lookY * 0.12f), -9.35f);
+        float ex = 4.5f + lookX * 0.45f, ey = 2.62f - lookY * 0.12f, ez = 9.35f;
+        if (dive != null) {
+            float u = Mth.clamp((now - diveStart) / (float) DIVE, 0, 1);
+            u = u * u * (3 - 2 * u);
+            float[] b = dive.box();
+            half = Mth.lerp(u, half, Math.toRadians(16));
+            yaw *= 1 - u;
+            pitch = Mth.lerp(u, pitch, 12);
+            ex = Mth.lerp(u, ex, (b[0] + b[3]) / 2);
+            ey = Mth.lerp(u, ey, b[1] + 0.52f);
+            ez = Mth.lerp(u, ez, 1.45f);
+        }
+        projection = new Matrix4f().perspective((float) half * 2, aspect, 0.1f, 60);
+        view = new Matrix4f().rotateX((float) Math.toRadians(pitch)).rotateY((float) Math.toRadians(yaw)).translate(-ex, -ey, -ez);
     }
+
+    private static final int DIVE = 750;
 
     private Vector3f[] ray(double mx, double my) {
         Matrix4f inv = new Matrix4f(projection).mul(view).invert();
@@ -275,10 +417,11 @@ public final class RoomScreen extends TitleScreen {
         return best;
     }
 
-    private float[] floorPoint(double mx, double my) {
+    /** Where the mouse ray crosses the given height, so tall pieces follow the cursor exactly. */
+    private float[] pointAt(double mx, double my, float y) {
         Vector3f[] r = ray(mx, my);
-        if (r[1].y > -0.02f) return null;
-        float t = -r[0].y / r[1].y;
+        float t = (y - r[0].y) / r[1].y;
+        if (!(t > 0 && t < 30)) return null;
         return new float[]{r[0].x + r[1].x * t, r[0].z + r[1].z * t};
     }
 
@@ -290,76 +433,116 @@ public final class RoomScreen extends TitleScreen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent e, boolean twice) {
+        if (dive != null) {
+            dive = null;
+            return true;
+        }
         if (mode == Mode.TROPHIES) {
             mode = Mode.MENU;
-            rebuildWidgets();
+            rebuild();
+            return true;
+        }
+        if (mode == Mode.REPLAY) {
+            endReplay();
             return true;
         }
         for (var c : new ArrayList<>(children())) if (c.mouseClicked(e, twice)) { setFocused(c); return true; }
         if (e.button() != 0 || mode == Mode.PHOTO) return false;
         if (mode == Mode.MENU) {
-            if (e.x() < plateWidth() + 8 && e.y() < 40 && e.x() > 8 && e.y() > 8) {
+            if (onPlate(e.x(), e.y())) {
                 mode = Mode.TROPHIES;
-                rebuildWidgets();
+                rebuild();
                 return true;
             }
             if (e.y() > height - 11 && e.x() > width - font.width(COPYRIGHT) - 2) {
                 minecraft.setScreen(new CreditsAndAttributionScreen(this));
                 return true;
             }
-            Room.Target t = pick(e.x(), e.y(), false);
-            if (t != null) {
-                click(t);
-                return true;
-            }
-            return false;
+            // Acts on release, so sliding away cancels.
+            pressed = pick(e.x(), e.y(), false);
+            pressX = e.x();
+            pressY = e.y();
+            return pressed != null;
         }
+        if (stage.room == null || stage.room.view.visiting != null) return false;
         Room.Target t = pick(e.x(), e.y(), true);
-        float[] f = t == null ? null : floorPoint(e.x(), e.y());
-        if (f != null) {
-            dragging = t.prop();
-            grabX = dragging.place.x - f[0];
-            grabZ = dragging.place.z - f[1];
-            return true;
+        if (t == null) return false;
+        Vector3f[] r = ray(e.x(), e.y());
+        float[] b = t.box();
+        float d = Prop.hit(t.prop().toLocal(r[0], new Vector3f()), t.prop().dirToLocal(r[1], new Vector3f()), b[0], b[1], b[2], b[3], b[4], b[5]);
+        grabY = Math.min(1.7f, r[0].y + r[1].y * d);
+        float[] f = pointAt(e.x(), e.y(), grabY);
+        if (f == null) return false;
+        remember();
+        dragging = t.prop();
+        grabX = dragging.place.x - f[0];
+        grabZ = dragging.place.z - f[1];
+        return true;
+    }
+
+    /** The room may have been rebuilt since the piece was grabbed. */
+    private void followRoom() {
+        if (dragging == null || stage.room == null) return;
+        Prop live = stage.room.byId.get(dragging.id);
+        if (live == null) dragging = null;
+        else if (live != dragging) {
+            live.place.set(dragging.place);
+            dragging = live;
         }
-        return false;
     }
 
     @Override
     public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
+        followRoom();
         if (dragging == null) return super.mouseDragged(e, dx, dy);
-        float[] f = floorPoint(e.x(), e.y());
+        float[] f = pointAt(e.x(), e.y(), grabY);
         if (f != null) place(dragging, f[0] + grabX, f[1] + grabZ);
         return true;
     }
 
     @Override
     public boolean mouseReleased(MouseButtonEvent e) {
-        if (dragging == null) return super.mouseReleased(e);
-        dragging = null;
-        persist();
-        return true;
+        followRoom();
+        if (dragging != null) {
+            Prop p = dragging;
+            dragging = null;
+            persist(p);
+            rebuild();
+            return true;
+        }
+        Room.Target t = pressed;
+        pressed = null;
+        if (t != null && mode == Mode.MENU) {
+            Room.Target now = pick(e.x(), e.y(), false);
+            if (now != null && now.id().equals(t.id()) && Math.hypot(e.x() - pressX, e.y() - pressY) < 5) {
+                if (t.id().startsWith("world:") && stage.visit == null && Integer.parseInt(t.id().substring(6)) < stage.worlds.size()) {
+                    dive = t;
+                    diveStart = Util.getMillis();
+                } else click(t);
+            }
+            return true;
+        }
+        return super.mouseReleased(e);
     }
 
-    /** Snaps to a small grid and keeps the whole piece inside the walls. */
+    /** Snaps to a small grid and keeps the piece clear of everything built in. */
     private static void place(Prop p, float x, float z) {
-        double a = Math.toRadians(p.place.yaw), c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
-        float ex = (float) (p.halfW * c + p.halfD * s) + 0.1f, ez = (float) (p.halfW * s + p.halfD * c) + 0.1f;
-        x = Math.round(x * 16) / 16f;
-        z = Math.round(z * 16) / 16f;
-        p.place.x = Mth.clamp(x, Math.min(ex, Room.W / 2), Math.max(Room.W - ex, Room.W / 2));
-        p.place.z = Mth.clamp(z, Math.min(ez, Room.D / 2), Math.max(Room.D - ez, Room.D / 2));
+        p.place.x = Math.round(x * 16) / 16f;
+        p.place.z = Math.round(z * 16) / 16f;
+        Room.fit(p);
     }
 
     private void rotate(Prop p, int steps) {
+        if (stage.room == null || stage.room.view.visiting != null) return;
+        if (dragging == null) remember();
         p.place.yaw = Mth.wrapDegrees(Math.round(p.place.yaw / 15f) * 15 + steps * 15);
         place(p, p.place.x, p.place.z);
-        if (dragging == null) persist();
+        if (dragging == null) persist(p);
     }
 
-    private void persist() {
-        if (stage.room == null) return;
-        for (Prop p : stage.room.props) if (p.movable) Store.get().furniture.put(p.id, p.place.copy());
+    private void persist(Prop p) {
+        if (stage.room == null || stage.room.view.visiting != null) return;
+        Store.get().put(p.id, p.place.copy());
         Store.get().save();
         stage.markDirty();
     }
@@ -368,7 +551,10 @@ public final class RoomScreen extends TitleScreen {
     public boolean mouseScrolled(double x, double y, double h, double v) {
         if (mode == Mode.DECORATE) {
             Prop p = dragging != null ? dragging : hover == null ? null : hover.prop();
-            if (p != null && p.movable) rotate(p, v > 0 ? 1 : -1);
+            scrolled += v;
+            int steps = (int) scrolled;
+            scrolled -= steps;
+            if (steps != 0 && p != null && p.movable) rotate(p, steps);
             return true;
         }
         if (mode == Mode.MENU) zoomGoal = Mth.clamp(zoomGoal + (float) v * 0.2f, 0, 1);
@@ -377,9 +563,27 @@ public final class RoomScreen extends TitleScreen {
 
     @Override
     public boolean keyPressed(KeyEvent e) {
+        if (dive != null) {
+            dive = null;
+            return true;
+        }
+        if (e.key() == InputConstants.KEY_ESCAPE && mode == Mode.REPLAY) {
+            endReplay();
+            return true;
+        }
+        if (e.key() == InputConstants.KEY_ESCAPE && mode == Mode.MENU && stage.visit != null) {
+            stage.visit = null;
+            stage.markDirty();
+            rebuild();
+            return true;
+        }
+        if (mode == Mode.DECORATE && e.key() == InputConstants.KEY_Z && e.hasControlDown()) {
+            undo();
+            return true;
+        }
         if (e.key() == InputConstants.KEY_ESCAPE && mode != Mode.MENU) {
             mode = Mode.MENU;
-            rebuildWidgets();
+            rebuild();
             return true;
         }
         if (e.key() == InputConstants.KEY_ESCAPE && zoomGoal > 0) {
@@ -396,25 +600,36 @@ public final class RoomScreen extends TitleScreen {
 
     @Override
     public void tick() {
+        if (mode == Mode.REPLAY) stepReplay();
+        if (dive != null && Util.getMillis() - diveStart > DIVE + 60) {
+            Room.Target t = dive;
+            dive = null;
+            // Not inside the tick: opening a world replaces this screen.
+            minecraft.schedule(() -> click(t));
+            return;
+        }
         // The frame drawn last is still in the main target at this point.
         if (mode == Mode.PHOTO && photoDrawn) {
             Screenshot.grab(minecraft.gameDirectory, minecraft.getMainRenderTarget(), msg -> minecraft.execute(() -> say(msg)));
             mode = Mode.MENU;
-            rebuildWidgets();
+            rebuild();
         }
     }
 
     @Override public void removed() {}
-    @Override public void added() {}
+    @Override public void added() { loaded = false; dive = null; }
 
     // ---------------------------------------------------------------- drawing
 
     @Override
     public void render(GuiGraphics g, int mx, int my, float delta) {
         g.fill(0, 0, width, height, 0xFF0B0806);
+        long before = lastFrame;
         camera(mx, my);
         stage.update();
-        boolean free = mode != Mode.PHOTO && mode != Mode.TROPHIES && !overWidget(mx, my);
+        followRoom();
+        watchSpeed(lastFrame - before);
+        boolean free = mode != Mode.PHOTO && mode != Mode.TROPHIES && mode != Mode.REPLAY && dive == null && !overWidget(mx, my);
         hover = dragging != null || !free ? null : pick(mx, my, mode == Mode.DECORATE);
         String hot = dragging != null ? dragging.id : hover == null ? null : hover.id();
         if (mode == Mode.MENU && hover != null && hover.prop().movable && hover.id().equals(hover.prop().id) && hover.trophy() == null) hot = null;
@@ -422,11 +637,25 @@ public final class RoomScreen extends TitleScreen {
         float fade = stage.fade();
         g.nextStratum();
         if (fade < 1) g.fill(0, 0, width, height, (int) ((1 - fade) * 255) << 24 | 0x0B0806);
+        if (dive != null) {
+            float u = (Util.getMillis() - diveStart - DIVE * 0.72f) / (DIVE * 0.28f);
+            if (u > 0) g.fill(0, 0, width, height, (int) (Math.min(1, u) * 255) << 24);
+            return;
+        }
+        if (mode == Mode.REPLAY) {
+            caption(g);
+            return;
+        }
         if (mode == Mode.PHOTO) {
+            if (stage.room != null) {
+                Component name = plateName(), stats = plateStats(stage.room.view);
+                g.drawString(font, name, 10, height - 26, 0xE0FFF3E0);
+                g.drawString(font, stats, 10, height - 15, 0xB0FFF3E0);
+            }
             photoDrawn = stage.room != null && fade >= 1 && Math.abs(lookX) < 0.02f && Math.abs(lookY) < 0.02f;
             return;
         }
-        for (var c : children()) if (c instanceof AbstractWidget w) w.render(g, mx, my, delta);
+        for (var c : children()) if (c instanceof Renderable w) w.render(g, mx, my, delta);
         if (mode == Mode.TROPHIES) {
             trophies(g);
             return;
@@ -437,25 +666,65 @@ public final class RoomScreen extends TitleScreen {
             if (font.width(version) + font.width(COPYRIGHT) + 12 < width) g.drawString(font, version, 3, height - 10, 0xB0FFFFFF);
             g.drawString(font, COPYRIGHT, width - font.width(COPYRIGHT) - 2, height - 10, 0xB0FFFFFF);
         } else {
-            Component help = Component.translatable("stube.decorate.help");
+            Component help = hover != null && hover.prop().movable ? Component.translatable("stube.prop." + hover.prop().id) : Component.translatable("stube.decorate.help");
             int w = font.width(help);
             SmallButton.panel(g, (width - w) / 2 - 6, 8, (width + w) / 2 + 6, 24, 0xB81B130D);
             g.drawString(font, help, (width - w) / 2, 12, SmallButton.CREAM, false);
         }
         if (Util.getMillis() < noticeUntil) {
-            int w = Math.min(width - 20, font.width(notice));
-            SmallButton.panel(g, (width - w) / 2 - 6, height - 58, (width + w) / 2 + 6, height - 42, 0xE01B130D);
-            g.drawString(font, font.plainSubstrByWidth(notice, w), (width - w) / 2, height - 54, SmallButton.GOLD, false);
+            int w = Math.min(width - 20, font.width(notice)), noteY = height - 58 - (rows - 1) * 22;
+            SmallButton.panel(g, (width - w) / 2 - 6, noteY, (width + w) / 2 + 6, noteY + 16, 0xE01B130D);
+            g.drawString(font, font.plainSubstrByWidth(notice, w), (width - w) / 2, noteY + 4, SmallButton.GOLD, false);
         }
         if (hover != null && mode == Mode.MENU) {
             List<Component> tip = tooltip(hover);
             markSeen(hover);
-            if (!tip.isEmpty()) g.setTooltipForNextFrame(font, tip, Optional.empty(), mx, my);
+            if (!tip.isEmpty() && Util.getMillis() >= noticeUntil) info(g, tip);
         }
     }
 
+    /** Describes what the mouse points at, below the picture instead of on top of it. */
+    private void info(GuiGraphics g, List<Component> lines) {
+        int w = 0;
+        for (Component c : lines) w = Math.max(w, font.width(c));
+        int h = lines.size() * 10 + 7, y = height - 40 - (rows - 1) * 22 - h, x = (width - w) / 2;
+        SmallButton.panel(g, x - 8, y, x + w + 8, y + h, 0xD81B130D);
+        for (int i = 0; i < lines.size(); i++) g.drawString(font, lines.get(i), (width - font.width(lines.get(i))) / 2, y + 4 + i * 10, 0xFFFFFFFF, false);
+    }
+
+    private void caption(GuiGraphics g) {
+        if (stage.room == null) return;
+        plate(g, -1, -1);
+        if (timelineAt < 0) return;
+        Trophy t = timeline.get(timelineAt);
+        String title = t.title().getString(), sub = earned(stage.room.view, t);
+        int w = Math.max(font.width(title), font.width(sub));
+        SmallButton.panel(g, (width - w) / 2 - 12, height - 46, (width + w) / 2 + 12, height - 14, 0xD81B130D);
+        g.drawString(font, title, (width - font.width(title)) / 2, height - 40, SmallButton.GOLD, false);
+        g.drawString(font, sub, (width - font.width(sub)) / 2, height - 28, SmallButton.CREAM, false);
+    }
+
+    /** The menu runs at 60 frames. If it stays far below, take back some quality. */
+    private void watchSpeed(long ms) {
+        if (!Store.get().autoQuality || stage.fade() < 1 || !stage.idle() || !stage.worldsLoaded || ms <= 0 || ms > 400) return;
+        slow += ms;
+        if (++slowFrames < 90) return;
+        if (slow / slowFrames > 24 && minecraft.isWindowActive() && minecraft.options.framerateLimit().get() >= 60) RoomRenderer.stuttering();
+        slow = slowFrames = 0;
+    }
+
+    private boolean onPlate(double x, double y) { return stage.room != null && x > 8 && y > 8 && x < 8 + plateWidth() && y < 8 + plateHeight(); }
+
+    private Component goal() {
+        if (stage.room == null || stage.room.view.visiting != null || mode == Mode.REPLAY) return null;
+        for (Trophy t : Trophy.values()) if (!stage.room.view.has(t)) return Component.translatable("stube.next", t.hint());
+        return null;
+    }
+
+    private int plateHeight() { return goal() == null ? 32 : 43; }
+
     private int plateWidth() {
-        return stage.room == null ? 118 : Math.max(118, Math.max(font.width(plateName()), font.width(plateStats(stage.room.view))) + 16);
+        return stage.room == null ? 118 : Math.max(118, Math.max(goal() == null ? 0 : font.width(goal()), Math.max(font.width(plateName()), font.width(plateStats(stage.room.view)))) + 16);
     }
 
     private static Component plateStats(RoomView v) { return Component.translatable("stube.plate.stats", v.hours, v.count(), Trophy.values().length); }
@@ -469,20 +738,22 @@ public final class RoomScreen extends TitleScreen {
         if (stage.room == null) return;
         RoomView v = stage.room.view;
         int w = plateWidth();
-        boolean hot = mx > 8 && my > 8 && mx < 8 + w && my < 40;
-        SmallButton.panel(g, 8, 8, 8 + w, 40, hot ? 0xE0503520 : 0xB81B130D);
+        int bottom = 8 + plateHeight();
+        boolean hot = onPlate(mx, my);
+        SmallButton.panel(g, 8, 8, 8 + w, bottom, hot ? 0xE0503520 : 0xB81B130D);
         g.drawString(font, plateName(), 15, 13, SmallButton.CREAM, false);
         int n = v.count(), all = Trophy.values().length;
         g.drawString(font, plateStats(v), 15, 24, 0xFFC9B69C, false);
-        g.fill(15, 35, 8 + w - 7, 37, 0x60FFFFFF);
-        g.fill(15, 35, 15 + (w - 14) * n / all, 37, SmallButton.GOLD);
+        if (goal() != null) g.drawString(font, goal(), 15, 35, SmallButton.GOLD, false);
+        g.fill(15, bottom - 5, 8 + w - 7, bottom - 3, 0x60FFFFFF);
+        g.fill(15, bottom - 5, 15 + (w - 14) * n / all, bottom - 3, SmallButton.GOLD);
     }
 
     private void trophies(GuiGraphics g) {
         if (stage.room == null) return;
         RoomView v = stage.room.view;
         Trophy[] all = Trophy.values();
-        int cols = width >= 380 ? 2 : 1, rows = (all.length + cols - 1) / cols, rh = Math.clamp((height - 60) / rows, 11, 22), cw = Math.min(232, (width - 30) / cols);
+        int cols = width >= 300 ? 2 : 1, rows = (all.length + cols - 1) / cols, rh = Math.clamp((height - 60) / rows, 11, 22), cw = Math.min(232, (width - 30) / cols);
         int w = cols * cw + 16, h = rows * rh + 30, x0 = (width - w) / 2, y0 = Math.max(4, (height - h) / 2);
         g.fill(0, 0, width, height, 0x90000000);
         SmallButton.panel(g, x0, y0, x0 + w, y0 + h, 0xF01B130D);
@@ -492,16 +763,18 @@ public final class RoomScreen extends TitleScreen {
             boolean has = v.has(t);
             int x = x0 + 8 + i / rows * cw, y = y0 + 24 + i % rows * rh;
             if (has) g.renderItem(new ItemStack(t.icon), x, y + (rh - 16) / 2);
-            else g.drawString(font, "?", x + 5, y + (rh - 8) / 2, 0xFF6F6254, false);
+            else g.drawString(font, "?", x + 5, y + (rh - 8) / 2, 0xFF9A8D7C, false);
             boolean two = rh >= 20;
-            g.drawString(font, font.plainSubstrByWidth((has || two ? t.title() : t.hint()).getString(), cw - 26), x + 21, y + (two ? 2 : (rh - 8) / 2), has ? SmallButton.CREAM : 0xFF8A7E70, false);
-            if (two) g.drawString(font, font.plainSubstrByWidth(has ? earned(v, t) : t.hint().getString(), cw - 26), x + 21, y + 11, has ? 0xFFA8977F : 0xFF6F6254, false);
+            g.drawString(font, font.plainSubstrByWidth((has || two ? t.title() : t.hint()).getString(), cw - 26), x + 21, y + (two ? 2 : (rh - 8) / 2), has ? SmallButton.CREAM : 0xFFA89A88, false);
+            if (two) g.drawString(font, font.plainSubstrByWidth(has ? earned(v, t) : t.hint().getString(), cw - 26), x + 21, y + 11, has ? 0xFFA8977F : 0xFF9A8D7C, false);
         }
     }
 
+    private static Locale locale() { return Locale.forLanguageTag(net.minecraft.client.Minecraft.getInstance().getLanguageManager().getSelected().replace('_', '-')); }
+
     private static String earned(RoomView v, Trophy t) {
         long time = v.time(t);
-        String date = time <= 0 ? "" : DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(time)), where = v.where(t);
+        String date = time <= 0 ? "" : DateFormat.getDateInstance(DateFormat.MEDIUM, locale()).format(new Date(time)), where = v.where(t);
         return where.isEmpty() ? date : date.isEmpty() ? where : date + " · " + where;
     }
 
@@ -520,7 +793,7 @@ public final class RoomScreen extends TitleScreen {
                 if (t.trophy() == Trophy.CUP) l.add(Component.translatable("stube.hours", v.hours).withStyle(ChatFormatting.YELLOW));
             } else {
                 l.add(Component.literal("???").withStyle(ChatFormatting.GRAY));
-                l.add(t.trophy().hint().copy().withStyle(ChatFormatting.DARK_GRAY));
+                l.add(t.trophy().hint().copy().withStyle(ChatFormatting.GRAY));
             }
         } else if (stage.visit != null) {
             return l;
@@ -529,11 +802,13 @@ public final class RoomScreen extends TitleScreen {
             if (i < stage.worlds.size()) {
                 LevelSummary s = stage.worlds.get(i).summary;
                 l.add(Component.literal(s.getLevelName()).withStyle(ChatFormatting.GOLD));
-                if (s.getLastPlayed() > 0) l.add(Component.translatable("stube.last", DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(s.getLastPlayed()))).withStyle(ChatFormatting.GRAY));
-                l.add(Component.translatable("stube.enter").withStyle(ChatFormatting.DARK_GRAY));
+                if (s.getLastPlayed() > 0) l.add(Component.translatable("stube.last", DateFormat.getDateInstance(DateFormat.MEDIUM, locale()).format(new Date(s.getLastPlayed()))).withStyle(ChatFormatting.GRAY));
+                l.add(Component.translatable("stube.enter").withStyle(ChatFormatting.GRAY));
             } else if (i == stage.worlds.size() && stage.worldsLoaded) {
                 l.add(Component.translatable(stage.worldCount > i ? "stube.allworlds" : "selectWorld.create"));
             }
+        } else if (id.equals("you")) {
+            l.add(Component.translatable("stube.you"));
         } else if (id.equals("books")) {
             l.add(Component.translatable("stube.allworlds"));
         } else if (id.equals("door")) {
@@ -542,7 +817,7 @@ public final class RoomScreen extends TitleScreen {
             int i = Integer.parseInt(id.substring(7));
             if (i < stage.servers.size()) {
                 l.add(Component.literal(stage.servers.get(i).data.name).withStyle(ChatFormatting.GOLD));
-                l.add(Component.translatable("stube.join").withStyle(ChatFormatting.DARK_GRAY));
+                l.add(Component.translatable(minecraft.options.skipMultiplayerWarning ? "stube.join" : "menu.multiplayer").withStyle(ChatFormatting.GRAY));
             } else l.add(Component.translatable("menu.multiplayer"));
         }
         return l;

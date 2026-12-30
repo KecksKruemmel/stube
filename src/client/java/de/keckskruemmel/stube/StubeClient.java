@@ -6,7 +6,9 @@ import de.keckskruemmel.stube.render.RoomRenderer;
 import de.keckskruemmel.stube.screen.RoomScreen;
 import de.keckskruemmel.stube.screen.SmallButton;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.SpecialGuiElementRegistry;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
@@ -31,7 +33,7 @@ public final class StubeClient implements ClientModInitializer {
             if (screen instanceof PauseScreen) WorldSnapshot.capture(mc);
             // The way back into the room from the classic menu
             if (screen.getClass() == TitleScreen.class && !Store.get().enabled) {
-                Screens.getButtons(screen).add(new SmallButton(w - 74, 6, 68, 18, Component.translatable("stube.name"), b -> {
+                Screens.getButtons(screen).add(new SmallButton(w - 74, 6, 68, 18, Component.translatable("stube.open"), b -> {
                     Store.get().enabled = true;
                     Store.get().save();
                     mc.setScreen(new RoomScreen());
@@ -39,7 +41,11 @@ public final class StubeClient implements ClientModInitializer {
             }
         });
 
+        ClientPlayConnectionEvents.DISCONNECT.register((h, mc) -> Util.ioPool().execute(Store.get()::save));
+        ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> Store.get().save());
+
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            if (mc.level != null) RoomRenderer.release();
             if (mc.level == null || mc.getSingleplayerServer() != null) return;
             if (++ticks % 20 == 0) Store.get().multiplayerSeconds++;
             if (ticks % 6000 == 0) Util.ioPool().execute(Store.get()::save);

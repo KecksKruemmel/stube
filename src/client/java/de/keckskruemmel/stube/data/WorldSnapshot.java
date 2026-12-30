@@ -44,7 +44,15 @@ public final class WorldSnapshot {
     private static final int BELOW = 3;
     private final BlockState[] blocks;
 
-    private WorldSnapshot(BlockState[] blocks) { this.blocks = blocks; }
+    /** Lowest layer that holds anything, so the model stands on its board. */
+    private final int base;
+
+    private WorldSnapshot(BlockState[] blocks) {
+        this.blocks = blocks;
+        int i = 0;
+        while (i < blocks.length && blocks[i].isAir()) i++;
+        base = i == blocks.length ? 0 : i / (SIZE * SIZE);
+    }
 
     public static Path file(String levelId) {
         String safe = levelId.replaceAll("[^A-Za-z0-9._ -]", "_");
@@ -59,6 +67,7 @@ public final class WorldSnapshot {
         BlockPos pos = mc.player.blockPosition();
         int ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, pos.getX(), pos.getZ());
         Path file = file(id);
+        if (!level.dimensionType().hasSkyLight() && Files.exists(file)) return;
         // Down in a cave: keep the last nice picture of the surface instead.
         if (ground > pos.getY() + 6 && level.dimensionType().hasSkyLight() && Files.exists(file)) return;
         int y0 = Math.max(level.getMinY(), Math.min(pos.getY(), ground) - BELOW);
@@ -77,7 +86,7 @@ public final class WorldSnapshot {
 
     private static int index(int x, int y, int z) { return (y * SIZE + z) * SIZE + x; }
 
-    private static void save(Path file, BlockState[] blocks) {
+    private static synchronized void save(Path file, BlockState[] blocks) {
         try {
             Map<BlockState, Integer> palette = new LinkedHashMap<>();
             int[] data = new int[blocks.length];
@@ -158,7 +167,7 @@ public final class WorldSnapshot {
                     if (dir != null) {
                         BlockState n = at(x + dir.getStepX(), y + dir.getStepY(), z + dir.getStepZ());
                         if (n.isSolidRender() || n == s && s.skipRendering(n, dir)) continue;
-                        if (dir == Direction.DOWN && y == 0) continue;
+                        if (dir == Direction.DOWN && y == base) continue;
                     }
                     for (BakedQuad q : quads) quad(out, q, s, x, y, z, offset);
                 }
@@ -204,7 +213,7 @@ public final class WorldSnapshot {
     private void cube(VertexConsumer out, TextureAtlasSprite sp, int rgb, int x, int y, int z, float h, boolean fluid) {
         for (Direction d : Direction.values()) {
             BlockState n = at(x + d.getStepX(), y + d.getStepY(), z + d.getStepZ());
-            if (d == Direction.DOWN && y == 0 || n.isSolidRender() || fluid && !n.getFluidState().isEmpty()) continue;
+            if (d == Direction.DOWN && y == base || n.isSolidRender() || fluid && !n.getFluidState().isEmpty()) continue;
             float[][] c = switch (d) {
                 case UP -> new float[][]{{0, h, 1}, {1, h, 1}, {1, h, 0}, {0, h, 0}};
                 case DOWN -> new float[][]{{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}};
@@ -218,8 +227,8 @@ public final class WorldSnapshot {
         }
     }
 
-    private static void vertex(VertexConsumer out, float x, float y, float z, int rgb, float f, float u, float v, Direction d) {
-        out.addVertex(x - SIZE / 2f, y, z - SIZE / 2f)
+    private void vertex(VertexConsumer out, float x, float y, float z, int rgb, float f, float u, float v, Direction d) {
+        out.addVertex(x - SIZE / 2f, y - base, z - SIZE / 2f)
             .setColor((int) ((rgb >> 16 & 255) * f), (int) ((rgb >> 8 & 255) * f), (int) ((rgb & 255) * f), 255)
             .setUv(u, v).setLight(0xF000F0).setNormal(d.getStepX(), d.getStepY(), d.getStepZ());
     }

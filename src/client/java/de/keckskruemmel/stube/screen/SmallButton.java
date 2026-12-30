@@ -36,7 +36,7 @@ public final class SmallButton extends AbstractButton {
         if (hot) g.fill(getX() + 1, getBottom() - 1, getRight() - 1, getBottom(), GOLD);
         Font font = Minecraft.getInstance().font;
         String s = font.plainSubstrByWidth(getMessage().getString(), getWidth() - 1);
-        g.drawString(font, s, getX() + (getWidth() - font.width(s)) / 2, getY() + (getHeight() - 8) / 2, !active ? 0xFF8A7E70 : hot ? GOLD : CREAM, false);
+        g.drawString(font, s, getX() + (getWidth() - font.width(s)) / 2, getY() + (getHeight() - 8) / 2, !active ? 0xFF9A8D7C : hot ? GOLD : CREAM, false);
     }
 
     @Override

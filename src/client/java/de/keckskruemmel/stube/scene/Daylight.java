@@ -58,6 +58,9 @@ public enum Daylight {
         };
     }
 
+    /** Strength of the light on items that hang in the open room. */
+    public float items() { return switch (this) { case DAY -> 1; case EVENING -> 0.8f; case NIGHT -> 0.62f; }; }
+
     public float[] figure() {
         return switch (this) {
             case DAY -> new float[]{1, 0.98f, 0.95f};

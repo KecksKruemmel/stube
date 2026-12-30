@@ -41,8 +41,15 @@ public final class TrophyTracker {
             if (!e.getKey().getNamespace().equals("minecraft") || !e.getValue().isDone()) continue;
             Trophy t = Trophy.byAdvancement(e.getKey().getPath());
             if (t == null) continue;
-            var date = e.getValue().getFirstProgressDate();
-            changed |= store.unlock(t, date == null ? System.currentTimeMillis() : date.toEpochMilli(), currentPlace());
+            // The last criterion is the moment it was finished.
+            long done = 0;
+            for (String c : e.getValue().getCompletedCriteria()) {
+                var p = e.getValue().getCriterion(c);
+                if (p != null && p.getObtained() != null) done = Math.max(done, p.getObtained().toEpochMilli());
+            }
+            boolean server = Minecraft.getInstance().getSingleplayerServer() == null;
+            if (server && store.unlock(t) != null) continue;
+            changed |= store.unlock(t, done == 0 ? System.currentTimeMillis() : done, currentPlace());
         }
         if (changed) Util.ioPool().execute(store::save);
     }
@@ -54,11 +61,10 @@ public final class TrophyTracker {
     }
 
     /** Reads advancements and statistics of all saves in the background. */
-    public static CompletableFuture<Void> scanSaves(Path saves, UUID player, Map<String, String> worldNames) {
-        return CompletableFuture.runAsync(() -> {
+    public static CompletableFuture<Boolean> scanSaves(Path saves, UUID player, Map<String, String> worldNames) {
+        return CompletableFuture.supplyAsync(() -> {
             Store store = Store.get();
             boolean changed = false;
-            long ticks = 0, diamonds = 0, dragons = 0, deaths = 0;
             List<Path> worlds = List.of();
             try (Stream<Path> s = Files.list(saves)) {
                 worlds = s.filter(Files::isDirectory).toList();
@@ -71,21 +77,31 @@ public final class TrophyTracker {
                 try {
                     changed |= readAdvancements(world.resolve("advancements").resolve(player + ".json"), name, store);
                     JsonObject stats = readStats(world.resolve("stats").resolve(player + ".json"));
-                    ticks += stat(stats, "custom", "play_time");
-                    deaths += stat(stats, "custom", "deaths");
-                    dragons += stat(stats, "killed", "ender_dragon");
-                    diamonds += stat(stats, "mined", "diamond_ore") + stat(stats, "mined", "deepslate_diamond_ore");
+                    long time = stat(stats, "custom", "play_time");
+                    if (time == 0) time = stat(stats, "custom", "play_one_minute");
+                    long[] now = {time / 20, stat(stats, "mined", "diamond_ore") + stat(stats, "mined", "deepslate_diamond_ore"),
+                        stat(stats, "killed", "ender_dragon"), stat(stats, "custom", "deaths")};
+                    synchronized (store) {
+                        long[] best = store.worlds.computeIfAbsent(folder, k -> new long[4]);
+                        for (int i = 0; i < 4; i++) if (now[i] > best[i]) { best[i] = now[i]; changed = true; }
+                    }
                 } catch (Exception e) {
                     StubeClient.LOG.warn("Skipping unreadable save data in {}", folder, e);
                 }
             }
-            Totals t = new Totals(ticks / 20 + store.multiplayerSeconds, diamonds, dragons, deaths);
+            long[] sum = new long[4];
+            synchronized (store) {
+                for (long[] w : store.worlds.values()) for (int i = 0; i < 4; i++) sum[i] += w[i];
+            }
+            Totals t = new Totals(sum[0] + store.multiplayerSeconds, sum[1], sum[2], sum[3]);
+            boolean differs = !t.equals(totals);
             totals = t;
             for (Trophy trophy : Trophy.values()) {
                 if (trophy.advancement == null && t.hours() >= trophy.hours && store.unlock(trophy) == null)
                     changed |= store.unlock(trophy, System.currentTimeMillis(), "");
             }
             if (changed) store.save();
+            return changed || differs;
         }, Util.ioPool());
     }
 
@@ -102,7 +118,7 @@ public final class TrophyTracker {
                     for (Map.Entry<String, JsonElement> c : criteria.entrySet()) {
                         try {
                             long time = OffsetDateTime.parse(c.getValue().getAsString(), DATE).toInstant().toEpochMilli();
-                            if (first == 0 || time < first) first = time;
+                            first = Math.max(first, time);
                         } catch (Exception ignored) {
                             // unknown date format, the trophy still counts
                         }

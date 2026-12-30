@@ -32,6 +32,12 @@ public final class Prop {
         bounds = b;
     }
 
+    public void closeMeshes() {
+        if (mesh != null) mesh.close();
+        if (glass != null) glass.close();
+        mesh = glass = null;
+    }
+
     public Vector3f toWorld(float x, float y, float z, Vector3f out) {
         float a = (float) Math.toRadians(place.yaw), c = (float) Math.cos(a), s = (float) Math.sin(a);
         return out.set(place.x + x * c + z * s, y, place.z - x * s + z * c);

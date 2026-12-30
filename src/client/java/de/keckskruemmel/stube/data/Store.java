@@ -22,6 +22,7 @@ public final class Store {
         public float x, z, yaw;
         public Place() {}
         public Place(float x, float z, float yaw) { this.x = x; this.z = z; this.yaw = yaw; }
+        public void set(Place o) { x = o.x; z = o.z; yaw = o.yaw; }
         public Place copy() { return new Place(x, z, yaw); }
     }
 
@@ -32,13 +33,18 @@ public final class Store {
     }
 
     public boolean enabled = true;
-    public boolean supersampling = true;
+    /** 0 = off, 1 = light, 2 = full */
+    public int shader = 2;
+    /** Lowers the quality by itself when the menu stutters. */
+    public boolean autoQuality = true;
     public int wall, floor, sofa;
     /** 0 = real time, 1 = day, 2 = evening, 3 = night */
     public int light;
     public Map<String, Place> furniture = new LinkedHashMap<>();
     public Map<String, Unlock> trophies = new TreeMap<>();
     public long multiplayerSeconds;
+    /** Highest values seen per save: seconds, diamonds, dragons, deaths. Deleted worlds keep counting. */
+    public Map<String, long[]> worlds = new TreeMap<>();
 
     public static synchronized Store get() {
         if (instance == null) instance = load();
@@ -53,6 +59,8 @@ public final class Store {
                 if (s != null) {
                     if (s.furniture == null) s.furniture = new LinkedHashMap<>();
                     if (s.trophies == null) s.trophies = new TreeMap<>();
+                    if (s.worlds == null) s.worlds = new TreeMap<>();
+                    s.worlds.values().removeIf(v -> v == null || v.length != 4);
                     s.furniture.values().removeIf(java.util.Objects::isNull);
                     s.trophies.values().removeIf(java.util.Objects::isNull);
                     return s;
@@ -76,8 +84,12 @@ public final class Store {
         }
     }
 
+    public synchronized void put(String id, Place place) { furniture.put(id, place); }
+
     /** Keeps the earliest date. Returns true if something changed. */
     public synchronized boolean unlock(Trophy trophy, long time, String where) {
+        // Servers can send any date they like.
+        if (time < 1_240_000_000_000L || time > System.currentTimeMillis() + 86_400_000L) time = 0;
         Unlock u = trophies.get(trophy.key());
         if (u == null) {
             u = new Unlock();

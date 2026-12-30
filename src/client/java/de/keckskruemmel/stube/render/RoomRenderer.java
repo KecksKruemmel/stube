@@ -2,9 +2,12 @@ package de.keckskruemmel.stube.render;
 
 import com.mojang.authlib.GameProfile;
 import com.mojang.blaze3d.ProjectionType;
+import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.buffers.Std140Builder;
 import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.FilterMode;
+import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
@@ -47,6 +50,7 @@ import net.minecraft.world.level.dimension.DimensionType;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.joml.Vector3f;
+import org.lwjgl.system.MemoryStack;
 
 import java.util.function.Supplier;
 
@@ -60,6 +64,12 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
     private static final Identifier LEGGINGS = Identifier.withDefaultNamespace("textures/entity/equipment/humanoid_leggings/netherite.png");
 
     private final PerspectiveProjectionMatrixBuffer projection = new PerspectiveProjectionMatrixBuffer("Stube");
+    private static final RoomShader SHADER = new RoomShader();
+    /** Everything is drawn relative to the camera, otherwise transparent layers sort wrong. */
+    private static final Vector3f EYE = new Vector3f();
+    private int outW, outH;
+    private GpuBuffer dimLights;
+    private float dimmed;
     private PlayerModel wide, slim;
     private WolfModel wolf;
     private TropicalFishSmallModel fish;
@@ -76,10 +86,9 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
 
     @Override
     public void prepare(RoomRenderState state, GuiRenderState gui, int guiScale) {
-        long pixels = (long) state.x1() * guiScale * state.y1() * guiScale;
-        int max = RenderSystem.getDevice().getMaxTextureSize();
-        boolean fine = Store.get().supersampling && pixels <= 2560L * 1440 && state.x1() * guiScale * 2 <= max && state.y1() * guiScale * 2 <= max;
-        super.prepare(state, gui, fine ? guiScale * 2 : guiScale);
+        outW = state.x1() * guiScale;
+        outH = state.y1() * guiScale;
+        super.prepare(state, gui, guiScale);
     }
 
     @Override
@@ -96,17 +105,22 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
         Room room = stage.room;
         if (room == null) return;
         models(mc);
+        GpuTextureView finalColor = RenderSystem.outputColorTextureOverride, finalDepth = RenderSystem.outputDepthTextureOverride;
+        float now = (Util.getMillis() % 3_600_000L) / 1000f;
+        state.view().originAffine(EYE);
+        SHADER.begin(outW, outH);
         RenderSystem.setProjectionMatrix(projection.getBuffer(state.projection()), ProjectionType.PERSPECTIVE);
         Matrix4fStack mv = RenderSystem.getModelViewStack();
         mv.pushMatrix();
-        mv.set(state.view());
+        mv.set(state.view()).translate(EYE);
         mc.gameRenderer.getLighting().updateLevel(DimensionType.CardinalLightType.DEFAULT);
         mc.gameRenderer.getLighting().setupFor(Lighting.Entry.LEVEL);
         try {
             String hover = state.hover() == null ? "" : state.hover();
-            for (Prop p : room.props) p.mesh.draw(propMatrix(state.view(), p), p.movable && hover.equals(p.id) ? 1.16f : 1);
+            // Furniture first, it hides much of the walls behind it.
+            for (int i = room.props.size() - 1; i >= 0; i--) { Prop p = room.props.get(i); p.mesh.draw(propMatrix(state.view(), p), p.movable && hover.equals(p.id) ? 1.16f : 1); }
             worlds(stage, state, hover);
-            float time = (Util.getMillis() % 3_600_000L) / 1000f;
+            float time = now;
             dynamic(stage, room, time);
             bufferSource.endBatch();
             items(mc, room, hover, time);
@@ -117,15 +131,27 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
             for (Prop p : room.props) if (p.glass != null) p.glass.draw(propMatrix(state.view(), p), 1);
         } finally {
             mv.popMatrix();
+            RenderSystem.outputColorTextureOverride = finalColor;
+            RenderSystem.outputDepthTextureOverride = finalDepth;
         }
+        SHADER.finish(finalColor, state.projection(), state.view(), EYE, room, now);
     }
 
     private static Matrix4f propMatrix(Matrix4f view, Prop p) {
         return new Matrix4f(view).translate(p.place.x, 0, p.place.z).rotateY((float) Math.toRadians(p.place.yaw));
     }
 
-    private static PoseStack at(Prop p) {
+    private static PoseStack camera() {
         PoseStack pose = new PoseStack();
+        pose.translate(-EYE.x, -EYE.y, -EYE.z);
+        return pose;
+    }
+
+    /** Frees the large textures while playing. */
+    public static void release() { SHADER.freeTargets(); }
+
+    private static PoseStack at(Prop p) {
+        PoseStack pose = camera();
         pose.translate(p.place.x, 0, p.place.z);
         pose.mulPose(Axis.YP.rotationDegrees(p.place.yaw));
         return pose;
@@ -144,11 +170,12 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
             float[] c = cell(i);
             boolean hot = hover.equals("world:" + i);
             if (w.model != null) {
-                float s = (hot ? 0.67f : 0.63f) / WorldSnapshot.SIZE;
                 w.turn(hot, Util.getMillis());
-                w.model.draw(new Matrix4f(state.view()).translate(c[0], c[1] + 0.015f, 0.47f).rotateY(-0.55f + w.spin).scale(s), hot ? 1.12f : 0.97f);
+                float k = w.lift, s = Mth.lerp(k, 0.56f, 0.60f) / WorldSnapshot.SIZE;
+                float light = switch (stage.room.daylight) { case DAY -> 1; case EVENING -> 0.94f; case NIGHT -> 0.86f; };
+                w.model.draw(new Matrix4f(state.view()).translate(c[0], c[1] + 0.005f + 0.06f * k, Mth.lerp(k, 0.48f, 0.54f)).rotateY(-0.35f + w.spin).scale(s), light * (1 + 0.14f * k));
             } else if (w.icon != null) {
-                PoseStack pose = new PoseStack();
+                PoseStack pose = camera();
                 pose.translate(c[0], c[1] + 0.36f, 0.42f);
                 pose.mulPose(Axis.XP.rotationDegrees(-8));
                 picture(pose, w.icon.textureLocation(), 0.62f, 0.62f, hot ? 1 : 0.88f, true);
@@ -157,6 +184,8 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
     }
 
     // ---------------------------------------------------------------- moving things without a mesh
+
+    private static final String[] ANIMATED = {"block/nether_portal", "block/water_still", "block/campfire_log_lit", "block/lava_still"};
 
     private void dynamic(Stage stage, Room room, float time) {
         VertexConsumer out = bufferSource.getBuffer(RenderTypes.cutoutMovingBlock());
@@ -168,6 +197,8 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
             sheet(out, fire, 8.58f - dx, 0.16f, 3.2f - dz, 8.58f + dx, 3.2f + dz, 0.78f, flick);
             sheet(out, fire, 8.58f + dx, 0.16f, 3.2f + dz, 8.58f - dx, 3.2f - dz, 0.78f, flick);
         }
+        // Sodium only animates textures that were asked for recently.
+        for (String n : ANIMATED) stage.sprite(n);
         TextureAtlasSprite white = stage.sprite("block/white_concrete");
         if (Daylight.winter()) {
             float bright = room.daylight == Daylight.NIGHT ? 0.62f : 1;
@@ -215,6 +246,7 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
 
     private static void dot(VertexConsumer out, TextureAtlasSprite s, float x, float y, float z, float r, int rgb, float b) {
         int c = ARGB.color(255, (int) ((rgb >> 16 & 255) * b), (int) ((rgb >> 8 & 255) * b), (int) ((rgb & 255) * b));
+        x -= EYE.x; y -= EYE.y; z -= EYE.z;
         out.addVertex(x - r, y - r, z).setColor(c).setUv(s.getU0(), s.getV1()).setLight(LIGHT).setNormal(0, 0, 1);
         out.addVertex(x + r, y - r, z).setColor(c).setUv(s.getU1(), s.getV1()).setLight(LIGHT).setNormal(0, 0, 1);
         out.addVertex(x + r, y + r, z).setColor(c).setUv(s.getU1(), s.getV0()).setLight(LIGHT).setNormal(0, 0, 1);
@@ -223,6 +255,7 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
 
     private static void sheet(VertexConsumer out, TextureAtlasSprite s, float x0, float y, float z0, float x1, float z1, float h, float b) {
         int c = ARGB.colorFromFloat(1, b, b, b);
+        x0 -= EYE.x; x1 -= EYE.x; y -= EYE.y; z0 -= EYE.z; z1 -= EYE.z;
         out.addVertex(x0, y, z0).setColor(c).setUv(s.getU0(), s.getV1()).setLight(LIGHT).setNormal(-1, 0, 0);
         out.addVertex(x1, y, z1).setColor(c).setUv(s.getU1(), s.getV1()).setLight(LIGHT).setNormal(-1, 0, 0);
         out.addVertex(x1, y + h, z1).setColor(c).setUv(s.getU1(), s.getV0()).setLight(LIGHT).setNormal(-1, 0, 0);
@@ -232,8 +265,26 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
     // ---------------------------------------------------------------- items
 
     private void items(Minecraft mc, Room room, String hover, float time) {
+        float strength = room.daylight.items();
+        if (dimLights == null) dimLights = RenderSystem.getDevice().createBuffer(() -> "Stube lights", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST, Lighting.UBO_SIZE);
+        if (dimmed != strength) {
+            dimmed = strength;
+            // Shorter light vectors mean less light in the item shader.
+            Vector3f a = new Vector3f(0.2f, 1, -0.7f).normalize(strength), b = new Vector3f(-0.2f, 1, 0.7f).normalize(strength);
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                RenderSystem.getDevice().createCommandEncoder().writeToBuffer(dimLights.slice(), Std140Builder.onStack(stack, Lighting.UBO_SIZE).putVec3(a).putVec3(b).get());
+            }
+        }
+        RenderSystem.setShaderLights(dimLights.slice());
+        items(mc, room, hover, time, false);
+        mc.gameRenderer.getLighting().setupFor(Lighting.Entry.LEVEL);
+        items(mc, room, hover, time, true);
+    }
+
+    private void items(Minecraft mc, Room room, String hover, float time, boolean lit) {
         var dispatcher = mc.gameRenderer.getFeatureRenderDispatcher();
         for (Room.Spot s : room.spots) {
+            if (s.prop.id.equals("vitrine") != lit) continue;
             boolean hot = hover.equals(s.trophy.key());
             mc.getItemModelResolver().updateForTopItem(s.state, s.stack, ItemDisplayContext.FIXED, null, null, 0);
             PoseStack pose = at(s.prop);
@@ -295,12 +346,12 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
         boolean asleep = Daylight.sleepTime() && Store.get().light == 0 || SLEEP_PREVIEW;
         if (asleep) {
             // Head on the left armrest, feet to the right, face up
-            pose.translate(0.93f, 0.645f + 0.008f * Mth.sin(time * 1.6f), 0.13f);
+            pose.translate(0.93f, 0.70f + 0.008f * Mth.sin(time * 1.6f), 0.20f);
             pose.mulPose(Axis.ZP.rotationDegrees(90));
             pose.mulPose(Axis.YP.rotationDegrees(90));
             a.xRot = 0;
         } else {
-            pose.translate(-0.42f, -0.14f, -0.02f);
+            pose.translate(-0.42f, 0.02f, -0.02f);
             a.isPassenger = true;
             a.yRot = Mth.clamp(state.lookX() * 45 + 24, -60, 70);
             a.xRot = Mth.clamp(state.lookY() * 24 + 4, -25, 28);
@@ -313,6 +364,10 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
         if (!asleep) {
             model.rightArm.xRot = -0.62f; model.leftArm.xRot = -0.62f;
             model.rightArm.zRot = 0.06f; model.leftArm.zRot = -0.06f;
+            if (Util.getMillis() < state.stage().waving) {
+                model.rightArm.xRot = -2.7f;
+                model.rightArm.zRot = 0.25f + 0.35f * Mth.sin(time * 14);
+            }
             model.rightLeg.yRot = 0.13f; model.leftLeg.yRot = -0.13f;
         }
         model.renderToBuffer(pose, bufferSource.getBuffer(RenderTypes.entityTranslucent(skin.body().texturePath())), LIGHT, OverlayTexture.NO_OVERLAY, tint);
@@ -323,12 +378,12 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
             WolfRenderState w = new WolfRenderState();
             w.isSitting = true;
             w.ageInTicks = time * 20;
-            w.tailAngle = (float) (Math.PI / 5) + 0.25f + Mth.sin(time * 5) * 0.12f;
+            w.tailAngle = (float) (Math.PI / 5) + 0.5f + Mth.sin(time * (Util.getMillis() < state.stage().petted ? 18 : 5)) * 0.12f;
             w.headRollAngle = Mth.sin(time * 0.4f) > 0.9f ? 0.3f : 0;
             w.yRot = Mth.clamp(state.lookX() * 40 - 10, -45, 45);
             w.xRot = Mth.clamp(state.lookY() * 20, -20, 25);
             pose = at(cushion);
-            pose.translate(0, 0.07f, 0);
+            pose.translate(0, 0.11f, -0.12f);
             flip(pose);
             wolf.setupAnim(w);
             wolf.renderToBuffer(pose, bufferSource.getBuffer(RenderTypes.entityCutoutNoCull(WOLF)), LIGHT, OverlayTexture.NO_OVERLAY, tint);
@@ -351,7 +406,7 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
             for (int i = 0; i < 3; i++) {
                 float v = time * (0.35f + i * 0.09f) + i * 2.1f, x = Mth.sin(v) * 0.36f, dir = Mth.cos(v);
                 pose = at(tank);
-                pose.translate(x, 0.72f + i * 0.09f + Mth.sin(time + i * 2) * 0.02f, -0.06f + i * 0.06f);
+                pose.translate(x, 0.72f + i * 0.09f + Mth.sin(time + i * 2) * 0.02f, i * 0.06f);
                 pose.mulPose(Axis.YP.rotationDegrees(dir > 0 ? 90 : -90));
                 pose.scale(0.42f, 0.42f, 0.42f);
                 flip(pose);
@@ -363,6 +418,16 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
             }
         }
         bufferSource.endBatch();
+        long happy = state.stage().petted - Util.getMillis();
+        if (cushion != null && happy > 0) {
+            Vector3f p = new Vector3f();
+            for (int i = 0; i < 5; i++) {
+                float u = 1 - happy / 1800f + i * 0.13f - 0.3f;
+                if (u < 0 || u > 1) continue;
+                cushion.toWorld((i - 2) * 0.13f + Mth.sin(u * 6 + i) * 0.04f, 0.95f + u * 0.6f, 0.2f, p);
+                text(mc, "\u2764", p.x, p.y, p.z, 0, 0.017f, ARGB.colorFromFloat(Math.min(1, (1 - u) * 2.5f), 1, 0.25f, 0.3f));
+            }
+        }
         if (asleep) {
             Vector3f p = new Vector3f();
             for (int i = 0; i < 3; i++) {
@@ -384,6 +449,8 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
 
     private void armor(HumanoidModel<HumanoidRenderState> m, HumanoidRenderState s, PoseStack pose, Identifier texture, int tint) {
         m.setupAnim(s);
+        // Arms and chest share one plane, which flickers.
+        m.leftArm.zScale = m.rightArm.zScale = 0.985f;
         m.renderToBuffer(pose, bufferSource.getBuffer(RenderTypes.armorCutoutNoCull(texture)), LIGHT, OverlayTexture.NO_OVERLAY, tint);
     }
 
@@ -394,7 +461,7 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
         for (int i = 0; i < stage.servers.size(); i++) {
             float[] c = Room.poster(i);
             boolean hot = hover.equals("server:" + i);
-            PoseStack pose = new PoseStack();
+            PoseStack pose = camera();
             pose.translate(c[0], c[1], 0.085f + (hot ? 0.02f : 0));
             pose.mulPose(Axis.ZP.rotationDegrees(hot ? 0 : c[2]));
             VertexConsumer paper = bufferSource.getBuffer(RenderTypes.cutoutMovingBlock());
@@ -453,7 +520,7 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
                 float[] c = cell(i);
                 String name = net.minecraft.ChatFormatting.stripFormatting(stage.worlds.get(i).summary.getLevelName());
                 name = mc.font.plainSubstrByWidth(name, 128);
-                float s = Math.min(0.0082f, 0.88f / Math.max(1, mc.font.width(name)));
+                float s = Math.min(0.0125f, 0.88f / Math.max(1, mc.font.width(name)));
                 text(mc, name, c[0], c[1] - 0.012f, Room.SHELF_DEPTH + 0.016f, 0, s, hover.equals("world:" + i) ? 0xFFFFE08A : 0xFFF1E4CF);
             }
             int next = stage.worlds.size();
@@ -475,6 +542,7 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
                 text(mc, "?", p.x, p.y, p.z, wall ? 90 : t.prop().place.yaw, wall ? 0.05f : 0.024f, hover.equals(t.id()) ? 0xFFFFE08A : wall ? 0xFF8A7259 : 0xFF8494A8);
             } else if (room.view.isNew(t.trophy())) {
                 boolean wall = t.prop().id.equals("wall");
+                if (t.trophy() == Trophy.NETHER) cx = 8.33f;
                 Vector3f p = t.prop().toWorld(cx, b[4] + 0.12f + 0.03f * Mth.sin(time * 4), cz + (t.prop().id.equals("vitrine") ? 0.4f : 0), new Vector3f());
                 text(mc, net.minecraft.client.resources.language.I18n.get("stube.new"), wall ? 0.2f : p.x, p.y, p.z, wall ? 90 : t.prop().movable ? t.prop().place.yaw : 0, wall ? 0.022f : 0.015f, 0xFFFFD84A);
             }
@@ -482,16 +550,30 @@ public final class RoomRenderer extends PictureInPictureRenderer<RoomRenderState
     }
 
     private void text(Minecraft mc, String s, float x, float y, float z, float yaw, float scale, int color) {
-        PoseStack pose = new PoseStack();
+        PoseStack pose = camera();
         pose.translate(x, y, z);
         pose.mulPose(Axis.YP.rotationDegrees(yaw));
         pose.scale(scale, -scale, scale);
         mc.font.drawInBatch(s, -mc.font.width(s) / 2f, -4, color, false, pose.last().pose(), bufferSource, Font.DisplayMode.NORMAL, 0, LIGHT);
     }
 
+    /** The player picked a quality, so that is what they get. */
+    public static void chosen() { RoomShader.lowered = 0; }
+
+    /** Called with the average frame time. Steps the quality down on weak graphics cards. */
+    public static void stuttering() {
+        if (RoomShader.lowered >= 4) return;
+        RoomShader.lowered++;
+        de.keckskruemmel.stube.StubeClient.LOG.info("Menu is slow, lowering room quality to step {}", RoomShader.lowered);
+    }
+
     @Override
     public void close() {
         super.close();
         projection.close();
+        SHADER.close();
+        if (dimLights != null) dimLights.close();
+        dimLights = null;
+        dimmed = 0;
     }
 }

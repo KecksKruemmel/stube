@@ -39,7 +39,7 @@ public final class Stage {
         public final LevelSummary summary;
         public StaticMesh model;
         public FaviconTexture icon;
-        public float spin;
+        public float spin, lift;
         private long last;
         World(LevelSummary summary) { this.summary = summary; }
 
@@ -47,6 +47,7 @@ public final class Stage {
         void turn(boolean on, long now) {
             float dt = Math.min(0.1f, (now - last) / 1000f);
             last = now;
+            lift += ((on ? 1 : 0) - lift) * Math.min(1, dt * 9);
             if (on) spin = (spin + dt * 0.7f) % ((float) Math.PI * 2);
             else spin += ((spin > Math.PI ? (float) Math.PI * 2 : 0) - spin) * Math.min(1, dt * 6);
         }
@@ -73,7 +74,13 @@ public final class Stage {
 
     private Stage() {}
 
+    /** Only trophies up to this time are shown, used by the time lapse. */
+    public long replay = Long.MAX_VALUE;
+    /** Until when the player waves and the wolf is happy. */
+    public long waving, petted;
+
     public void markDirty() { dirty = true; }
+    public boolean idle() { return !dirty && pending == null; }
 
     /** 0 to 1 after the first room is ready. */
     public float fade() { return room == null ? 0 : Math.min(1, (Util.getMillis() - readyAt) / 700f); }
@@ -119,7 +126,7 @@ public final class Stage {
             mc.execute(() -> { if (id == loadId) install(shown, models, sorted.size()); });
             TrophyTracker.scanSaves(mc.getLevelSource().getBaseDir(), mc.getUser().getProfileId(), names).whenComplete((v, e) -> {
                 if (e != null) StubeClient.LOG.warn("Could not scan saves", e);
-                mc.execute(this::markDirty);
+                if (Boolean.TRUE.equals(v)) mc.execute(this::markDirty);
             });
         });
     }
@@ -160,7 +167,11 @@ public final class Stage {
             boolean first = atlasMarker == null;
             atlasMarker = marker;
             dirty = true;
-            if (!first) refresh();
+            if (!first) {
+                for (World w : worlds) if (w.model != null) { w.model.close(); w.model = null; }
+                if (room != null) for (Prop p : room.props) upload(p);
+                refresh();
+            }
         }
         if (room != null && room.daylight != Daylight.now(room.view.light)) dirty = true;
         if (pending != null && pending.isDone()) {
@@ -174,26 +185,31 @@ public final class Stage {
         }
         if (dirty && pending == null) {
             dirty = false;
-            Room next = new Room(visit != null ? visit : RoomView.own(), Daylight.now(visit != null ? visit.light : Store.get().light));
+            RoomView show = visit != null ? visit : RoomView.own();
+            if (visit == null) show.until = replay;
+            Room next = new Room(show, Daylight.now(visit != null ? visit.light : Store.get().light));
             pending = CompletableFuture.supplyAsync(() -> new Baked(next, Baker.bake(next.props, next.daylight.setup(next.view))), Util.backgroundExecutor());
         }
     }
 
     private void install(Baked baked) {
         Room old = room;
-        TextureAtlas atlas = atlas();
         for (int i = 0; i < baked.room.props.size(); i++) {
             Prop p = baked.room.props.get(i);
             p.colors = baked.colors[i];
-            p.mesh = mesh(p, atlas, false);
-            if (p.geo.quads.stream().anyMatch(q -> q.translucent)) p.glass = mesh(p, atlas, true);
+            upload(p);
+            // Something may have been moved while the light was computed.
+            if (p.movable && baked.room.view.visiting == null) p.place.set(RoomView.saved(p.id));
         }
         if (room == null) readyAt = Util.getMillis();
         room = baked.room;
-        if (old != null) for (Prop p : old.props) {
-            p.mesh.close();
-            if (p.glass != null) p.glass.close();
-        }
+        if (old != null) old.props.forEach(Prop::closeMeshes);
+    }
+
+    private void upload(Prop p) {
+        p.closeMeshes();
+        p.mesh = mesh(p, atlas(), false);
+        if (p.geo.quads.stream().anyMatch(q -> q.translucent)) p.glass = mesh(p, atlas(), true);
     }
 
     private static StaticMesh mesh(Prop p, TextureAtlas atlas, boolean translucent) {

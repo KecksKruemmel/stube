@@ -18,14 +18,14 @@ public final class RoomView {
         DEFAULTS.put("rug", new Store.Place(4.55f, 4.35f, 0));
         DEFAULTS.put("sofa", new Store.Place(6.15f, 3.7f, -32));
         DEFAULTS.put("table", new Store.Place(4.3f, 4.65f, -12));
-        DEFAULTS.put("vitrine", new Store.Place(0.62f, 2.45f, 72));
+        DEFAULTS.put("vitrine", new Store.Place(0.65f, 2.45f, 80));
         DEFAULTS.put("lamp", new Store.Place(6.72f, 1.35f, 0));
         DEFAULTS.put("plant", new Store.Place(2.25f, 0.55f, 0));
-        DEFAULTS.put("aquarium", new Store.Place(7.45f, 0.5f, 0));
+        DEFAULTS.put("aquarium", new Store.Place(7.25f, 0.5f, 0));
         DEFAULTS.put("jukebox", new Store.Place(2.95f, 1.45f, 14));
-        DEFAULTS.put("armor", new Store.Place(8.42f, 1.15f, -28));
-        DEFAULTS.put("bed", new Store.Place(7.85f, 5.4f, -90));
-        DEFAULTS.put("cup", new Store.Place(0.92f, 4.15f, 40));
+        DEFAULTS.put("armor", new Store.Place(8.26f, 1.28f, -28));
+        DEFAULTS.put("bed", new Store.Place(8.24f, 5.47f, 0));
+        DEFAULTS.put("cup", new Store.Place(1.02f, 4.05f, 40));
         DEFAULTS.put("cushion", new Store.Place(2.35f, 4.3f, 24));
     }
 
@@ -33,6 +33,8 @@ public final class RoomView {
     public int wall, floor, sofa, light, hours;
     public String visiting;
     private Map<String, Long> foreign;
+    /** While the time lapse runs, only trophies up to this moment exist. */
+    public long until = Long.MAX_VALUE;
 
     public static RoomView own() {
         Store s = Store.get();
@@ -53,6 +55,11 @@ public final class RoomView {
         return v;
     }
 
+    public static Store.Place saved(String id) {
+        Store.Place p = Store.get().furniture.get(id);
+        return p != null ? p : DEFAULTS.get(id);
+    }
+
     private void fill(Map<String, Store.Place> from) {
         DEFAULTS.forEach((id, def) -> {
             Store.Place p = from.getOrDefault(id, def).copy();
@@ -64,7 +71,9 @@ public final class RoomView {
     }
 
     public boolean has(Trophy t) {
-        return visiting != null ? foreign.containsKey(t.key()) : Store.get().unlock(t) != null;
+        if (visiting != null) return foreign.containsKey(t.key());
+        Store.Unlock u = Store.get().unlock(t);
+        return u != null && u.time <= until;
     }
 
     public long time(Trophy t) {
@@ -80,7 +89,7 @@ public final class RoomView {
 
     public boolean isNew(Trophy t) {
         Store.Unlock u = visiting != null ? null : Store.get().unlock(t);
-        return u != null && !u.seen;
+        return u != null && !u.seen && until == Long.MAX_VALUE;
     }
 
     public int count() {

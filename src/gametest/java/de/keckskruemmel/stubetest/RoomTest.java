@@ -73,6 +73,7 @@ public class RoomTest implements FabricClientGameTest {
             mc.options.guiScale().set(2);
             mc.resizeDisplay();
             mc.options.skipMultiplayerWarning = true;
+            Store.get().autoQuality = false;
             var list = new net.minecraft.client.multiplayer.ServerList(mc);
             String[][] s = {{"The Cookie SMP", "cookie"}, {"MythoriaBlocks", "mythoria"}, {"Zenith SMP", "zenith"}, {"Kecks Network", "network"}};
             for (String[] e : s) {
@@ -131,6 +132,23 @@ public class RoomTest implements FabricClientGameTest {
         look(ctx, 130, 480); ctx.takeScreenshot("22_zoom_vitrine");
         ctx.getInput().scroll(-9); look(ctx, 800, 450);
 
+        ctx.runOnClient(mc -> Store.get().shader = 0);
+        // Clicking a model on the shelf really opens that world
+        ready(ctx); light(ctx, 1);
+        small(ctx, true); look(ctx, 128, 92);
+        ctx.takeScreenshot("80_small_window");
+        ctx.getInput().pressMouse(0);
+        ctx.waitFor(mc -> mc.level != null && mc.player != null && mc.screen == null, 1200);
+        check(ctx.computeOnClient(mc -> mc.getSingleplayerServer().getWorldData().getLevelName().equals("Survival mit den Jungs")), "the right world opened");
+        ctx.runOnClient(mc -> mc.disconnectFromWorld(net.minecraft.client.multiplayer.ClientLevel.DEFAULT_QUIT_MESSAGE));
+        ctx.waitTicks(100);
+        ctx.setScreen(net.minecraft.client.gui.screens.TitleScreen::new);
+        check(ctx.computeOnClient(mc -> mc.screen instanceof RoomScreen), "room after leaving a world");
+        ctx.setScreen(() -> null);
+        check(ctx.computeOnClient(mc -> mc.screen instanceof RoomScreen), "room when a menu closes without a parent");
+        small(ctx, false);
+        ctx.runOnClient(mc -> { Store.get().multiplayerSeconds = 512 * 3600; mc.setScreen(new RoomScreen()); });
+        ctx.waitTicks(40); ready(ctx); look(ctx, 800, 450);
         // Trophy list
         ctx.getInput().setCursorPos(100, 50); ctx.getInput().pressMouse(0); ctx.waitTicks(3); ctx.takeScreenshot("30_trophies");
         ctx.getInput().pressMouse(0); ctx.waitTicks(3);
@@ -149,6 +167,30 @@ public class RoomTest implements FabricClientGameTest {
         ctx.getInput().releaseMouse(0); ctx.waitTicks(30);
         var moved = Store.get().furniture.get("table");
         check(moved != null && moved.x < before - 0.3f && moved.yaw != yaw, "furniture was moved and saved");
+        // Moving something while the light of the last move is still being computed must not lose it
+        ctx.runOnClient(mc -> {
+            var sofa = Stage.INSTANCE.room.byId.get("sofa");
+            Store.get().put("sofa", new Store.Place(5, 4, 0));
+            Stage.INSTANCE.markDirty(); Stage.INSTANCE.update();
+            Store.get().put("sofa", new Store.Place(4, 5, 90));
+        });
+        ctx.waitTicks(40);
+        check(ctx.computeOnClient(mc -> Stage.INSTANCE.room.byId.get("sofa").place.x) == 4f, "late move survives");
+        ctx.runOnClient(mc -> { Store.get().furniture.remove("sofa"); Stage.INSTANCE.markDirty(); });
+        // Nothing fits into the shelf or the fireplace
+        ctx.runOnClient(mc -> {
+            var room = Stage.INSTANCE.room;
+            for (String id : new String[]{"table", "lamp", "cup", "bed"}) for (float x = 0; x <= 9; x += 0.5f) for (float z = 0; z <= 8; z += 0.5f) {
+                var p = room.byId.get(id); var old = p.place.copy();
+                p.place.x = x; p.place.z = z; de.keckskruemmel.stube.scene.Room.fit(p);
+                double a = Math.toRadians(p.place.yaw), c = Math.abs(Math.cos(a)), q = Math.abs(Math.sin(a)), ex = p.halfW * c + p.halfD * q, ez = p.halfW * q + p.halfD * c;
+                check(p.place.z - ez >= 0.86 || p.place.x + ex <= 2.65 || p.place.x - ex >= 6.55, id + " stands in the shelf " + p.place.x + " " + p.place.z);
+                check(p.place.x + ex <= 7.87 || p.place.z - ez >= 4.3 || p.place.z + ez <= 2.1, id + " stands in the fireplace " + p.place.x + " " + p.place.z);
+                p.place.set(old);
+            }
+        });
+        press(ctx, "stube.undo"); ctx.waitTicks(30);
+        check(Store.get().furniture.get("table") == null, "undo restores the old place");
         ctx.runOnClient(mc -> { Store.get().wall = 3; Store.get().floor = 1; Store.get().sofa = 4; Store.get().light = 1; Stage.INSTANCE.markDirty(); });
         ctx.waitTicks(40);
         look(ctx, 800, 300);
@@ -168,6 +210,14 @@ public class RoomTest implements FabricClientGameTest {
         ctx.takeScreenshot("50_visit");
         press(ctx, "stube.home"); ctx.waitTicks(30);
 
+        // Time lapse
+        press(ctx, "stube.replay");
+        ctx.waitFor(mc -> Stage.INSTANCE.room.view.count() < 4, 200);
+        ctx.waitFor(mc -> Stage.INSTANCE.room.view.count() > 6, 2400); ctx.takeScreenshot("55_timelapse");
+        ctx.waitFor(mc -> Stage.INSTANCE.replay == Long.MAX_VALUE && Stage.INSTANCE.idle(), 2400);
+        ctx.waitTicks(5);
+        check(ctx.computeOnClient(mc -> Stage.INSTANCE.room.view.count()) == 18, "time lapse ends complete");
+
         // Reset the style, sleeping player, a new trophy, German
         ctx.runOnClient(mc -> { var s = Store.get(); s.wall = s.floor = s.sofa = 0; s.furniture.clear(); s.light = 3; s.trophies.get("elytra").seen = false; Stage.INSTANCE.markDirty(); de.keckskruemmel.stube.render.RoomRenderer.SLEEP_PREVIEW = true; });
         ctx.waitTicks(40);
@@ -186,22 +236,9 @@ public class RoomTest implements FabricClientGameTest {
         press(ctx, "stube.classic"); ctx.waitTicks(5);
         check(ctx.computeOnClient(mc -> mc.screen.getClass() == net.minecraft.client.gui.screens.TitleScreen.class), "classic menu");
         ctx.takeScreenshot("70_classic");
-        press(ctx, "stube.name"); ctx.waitTicks(5);
+        press(ctx, "stube.open"); ctx.waitTicks(5);
         check(ctx.computeOnClient(mc -> mc.screen instanceof RoomScreen), "back in the room");
 
-        // Clicking a model on the shelf really opens that world
-        ready(ctx); light(ctx, 1);
-        small(ctx, true); look(ctx, 128, 92);
-        ctx.takeScreenshot("80_small_window");
-        ctx.getInput().pressMouse(0);
-        ctx.waitFor(mc -> mc.level != null && mc.player != null && mc.screen == null, 1200);
-        check(ctx.computeOnClient(mc -> mc.getSingleplayerServer().getWorldData().getLevelName().equals("Survival mit den Jungs")), "the right world opened");
-        ctx.runOnClient(mc -> mc.disconnectFromWorld(net.minecraft.client.multiplayer.ClientLevel.DEFAULT_QUIT_MESSAGE));
-        ctx.waitTicks(100);
-        ctx.setScreen(net.minecraft.client.gui.screens.TitleScreen::new);
-        check(ctx.computeOnClient(mc -> mc.screen instanceof RoomScreen), "room after leaving a world");
-        ctx.setScreen(() -> null);
-        check(ctx.computeOnClient(mc -> mc.screen instanceof RoomScreen), "room when a menu closes without a parent");
         gallery(ctx);
     }
 
@@ -212,7 +249,7 @@ public class RoomTest implements FabricClientGameTest {
         ctx.runOnClient(mc -> {
             mc.options.guiScale().set(2); mc.resizeDisplay();
             Store s = Store.get();
-            s.wall = s.floor = s.sofa = 0; s.furniture.clear(); s.multiplayerSeconds = 512 * 3600; s.light = 1;
+            s.wall = s.floor = s.sofa = 0; s.furniture.clear(); s.multiplayerSeconds = 512 * 3600; s.light = 1; s.shader = 2;
             s.trophies.values().forEach(u -> u.seen = true);
             mc.getLanguageManager().setSelected("de_de"); mc.options.languageCode = "de_de";
         });
@@ -221,23 +258,26 @@ public class RoomTest implements FabricClientGameTest {
         ctx.setScreen(RoomScreen::new);
         ctx.waitTicks(60); ready(ctx);
         look(ctx, 1000, 470); shot(ctx, "1_tag");
-        light(ctx, 2); ctx.getInput().scroll(5); look(ctx, 770, 420); shot(ctx, "2_regal");
-        look(ctx, 200, 640); shot(ctx, "3_vitrine");
+        ctx.runOnClient(mc -> Store.get().shader = 0); ctx.waitTicks(3); shot(ctx, "1_tag_ohne_shader");
+        ctx.runOnClient(mc -> Store.get().shader = 2);
+        light(ctx, 2); look(ctx, 960, 900); shot(ctx, "2_abend");
+        ctx.getInput().scroll(5); look(ctx, 770, 420); shot(ctx, "3_regal");
+        look(ctx, 200, 640); shot(ctx, "4_vitrine");
         ctx.getInput().scroll(-9); light(ctx, 3);
         ctx.runOnClient(mc -> { de.keckskruemmel.stube.render.RoomRenderer.SLEEP_PREVIEW = true; });
-        look(ctx, 960, 760); shot(ctx, "4_nacht_schlafen");
+        look(ctx, 960, 760); shot(ctx, "5_nacht");
         ctx.runOnClient(mc -> { de.keckskruemmel.stube.render.RoomRenderer.SLEEP_PREVIEW = false; de.keckskruemmel.stube.scene.Daylight.NEW_YEAR_PREVIEW = true; });
         ctx.getInput().scroll(5); look(ctx, 1420, 380);
-        for (int i = 0; i < 5; i++) { ctx.waitTicks(9); shot(ctx, "5_feuerwerk_" + i); }
+        for (int i = 0; i < 3; i++) { ctx.waitTicks(9); shot(ctx, "6_feuerwerk_" + i); }
         ctx.runOnClient(mc -> de.keckskruemmel.stube.scene.Daylight.NEW_YEAR_PREVIEW = false);
         ctx.getInput().scroll(-9);
-        look(ctx, 960, 540);
-        press(ctx, "stube.decorate");
-        ctx.runOnClient(mc -> { Store s = Store.get(); s.wall = 1; s.floor = 3; s.sofa = 2; s.light = 1; Stage.INSTANCE.markDirty(); mc.setScreen(new RoomScreen()); });
-        ctx.waitTicks(40); press(ctx, "stube.decorate");
-        look(ctx, 960, 560); shot(ctx, "6_einrichten");
+        ctx.runOnClient(mc -> { Store s = Store.get(); s.wall = 1; s.floor = 5; s.sofa = 2; s.light = 1; mc.options.guiScale().set(4); mc.resizeDisplay(); mc.setScreen(new RoomScreen()); });
+        ctx.waitTicks(40); look(ctx, 960, 560); shot(ctx, "7_gross");
+        press(ctx, "stube.decorate"); look(ctx, 960, 560); shot(ctx, "8_einrichten");
         ctx.getInput().pressKey(org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE); ctx.waitTicks(3);
-        ctx.getInput().setCursorPos(100, 50); ctx.waitTick(); ctx.getInput().pressMouse(0); look(ctx, 960, 1000); shot(ctx, "7_trophaeen");
+        // Wave and pet
+        ctx.runOnClient(mc -> { Stage.INSTANCE.waving = Stage.INSTANCE.petted = net.minecraft.util.Util.getMillis() + 1800; });
+        ctx.waitTicks(14); shot(ctx, "9_winken");
         ctx.runOnClient(mc -> { mc.getLanguageManager().setSelected("en_us"); mc.options.languageCode = "en_us"; });
     }
 
