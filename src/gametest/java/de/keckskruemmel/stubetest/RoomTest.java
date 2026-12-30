@@ -90,6 +90,17 @@ public class RoomTest implements FabricClientGameTest {
         light(ctx, 3);
         ctx.takeScreenshot("00_fresh");
 
+        if (System.getenv("STUBE_MENUS") != null) {
+            if (System.getenv("STUBE_MENUS").equals("fast")) { light(ctx, 1); menusLarge(ctx); return; }
+            small(ctx, true);
+            world(ctx, "Kirschhain", "place feature minecraft:cherry ~2 ~ ~4");
+            world(ctx, "Skyblock", "place feature minecraft:oak ~2 ~ ~2");
+            small(ctx, false);
+            ctx.setScreen(RoomScreen::new); ctx.waitTicks(40); ready(ctx);
+            light(ctx, 2);
+            menus(ctx);
+            return;
+        }
         small(ctx, true);
         world(ctx, "Kirschhain", "place feature minecraft:cherry_bees_005 ~4 ~ ~-4", "place feature minecraft:cherry ~-6 ~ ~-3", "place feature minecraft:cherry ~2 ~ ~7", "fill ~-3 ~-1 ~2 ~3 ~-1 ~6 minecraft:water", "place template minecraft:village/plains/houses/plains_small_house_1 ~-9 ~ ~3", "fill ~5 ~ ~4 ~8 ~ ~7 minecraft:pink_petals[flower_amount=4]");
         world(ctx, "Skyblock", "fill ~-11 ~-4 ~-11 ~11 ~-1 ~11 minecraft:air", "tp @a ~ ~6 ~", "execute as @a at @s run fill ~-3 ~-1 ~-3 ~3 ~-1 ~3 minecraft:grass_block", "execute as @a at @s run fill ~-3 ~-3 ~-3 ~3 ~-2 ~3 minecraft:dirt", "execute as @a at @s run place feature minecraft:oak ~2 ~ ~2", "execute as @a at @s run setblock ~-2 ~ ~-2 minecraft:chest", "execute as @a at @s run setblock ~-2 ~ ~1 minecraft:crafting_table", "execute as @a at @s run fill ~-7 ~-1 ~-2 ~-4 ~-1 ~-2 minecraft:cobblestone");
@@ -239,7 +250,60 @@ public class RoomTest implements FabricClientGameTest {
         press(ctx, "stube.open"); ctx.waitTicks(5);
         check(ctx.computeOnClient(mc -> mc.screen instanceof RoomScreen), "back in the room");
 
+        menus(ctx);
+        menusLarge(ctx);
         gallery(ctx);
+    }
+
+    private interface Opener { net.minecraft.client.gui.screens.Screen open(net.minecraft.client.Minecraft mc, net.minecraft.client.gui.screens.Screen parent); }
+
+    private void menu(ClientGameTestContext ctx, String name, Opener o) {
+        ctx.runOnClient(mc -> {
+            mc.setScreen(new RoomScreen());
+            var s = o.open(mc, mc.screen);
+            if (s != null) mc.setScreen(s);
+        });
+        ctx.waitTicks(50);
+        check(ctx.computeOnClient(mc -> de.keckskruemmel.stube.screen.Backdrop.active() && !(mc.screen instanceof RoomScreen)), name + " opens inside the room");
+        ctx.takeScreenshot("m_" + name);
+    }
+
+    private void menusLarge(ClientGameTestContext ctx) {
+        ctx.getInput().setCursorPos(1500, 200);
+        menu(ctx, "day_options", (mc, p) -> new net.minecraft.client.gui.screens.options.OptionsScreen(p, mc.options));
+        menu(ctx, "day_skin", (mc, p) -> new net.minecraft.client.gui.screens.options.SkinCustomizationScreen(p, mc.options));
+        menu(ctx, "day_video", (mc, p) -> new net.minecraft.client.gui.screens.options.VideoSettingsScreen(p, mc, mc.options));
+        menu(ctx, "day_servers", (mc, p) -> new net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen(p));
+        ctx.getInput().setCursorPos(760, 90); ctx.waitTicks(2); ctx.getInput().pressMouse(0); ctx.waitTicks(30); ctx.takeScreenshot("m_day_server_picked");
+        ctx.runOnClient(mc -> { mc.options.guiScale().set(4); mc.resizeDisplay(); });
+        menu(ctx, "large_options", (mc, p) -> new net.minecraft.client.gui.screens.options.OptionsScreen(p, mc.options));
+        menu(ctx, "large_servers", (mc, p) -> new net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen(p));
+        // Switched off, everything looks like before.
+        ctx.runOnClient(mc -> { mc.options.guiScale().set(2); mc.resizeDisplay(); Store.get().menus = false; mc.setScreen(new net.minecraft.client.gui.screens.options.OptionsScreen(new RoomScreen(), mc.options)); });
+        ctx.waitTicks(10); ctx.takeScreenshot("m_vanilla_look");
+        ctx.runOnClient(mc -> { Store.get().menus = true; mc.setScreen(new RoomScreen()); });
+        ctx.waitTicks(20);
+    }
+
+    /** Every other menu has to open inside the room. */
+    private void menus(ClientGameTestContext ctx) {
+        ctx.getInput().setCursorPos(1500, 200);
+        menu(ctx, "worlds", (mc, p) -> new net.minecraft.client.gui.screens.worldselection.SelectWorldScreen(p));
+        ctx.getInput().setCursorPos(760, 160); ctx.waitTicks(2); ctx.getInput().pressMouse(0); ctx.waitTicks(30); ctx.takeScreenshot("m_worlds_picked");
+        ctx.getInput().setCursorPos(1500, 200);
+        menu(ctx, "create", (mc, p) -> { net.minecraft.client.gui.screens.worldselection.CreateWorldScreen.openFresh(mc, () -> mc.setScreen(p)); return null; });
+        ctx.getInput().setCursorPos(800, 25); ctx.waitTicks(2); ctx.getInput().pressMouse(0); ctx.waitTicks(5); ctx.takeScreenshot("m_create_world");
+        menu(ctx, "servers", (mc, p) -> new net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen(p));
+        menu(ctx, "add_server", (mc, p) -> new net.minecraft.client.gui.screens.ManageServerScreen(p, net.minecraft.network.chat.Component.translatable("manageServer.add.title"), b -> {}, new net.minecraft.client.multiplayer.ServerData("Test", "", net.minecraft.client.multiplayer.ServerData.Type.OTHER)));
+        menu(ctx, "options", (mc, p) -> new net.minecraft.client.gui.screens.options.OptionsScreen(p, mc.options));
+        menu(ctx, "skin", (mc, p) -> new net.minecraft.client.gui.screens.options.SkinCustomizationScreen(p, mc.options));
+        menu(ctx, "sound", (mc, p) -> new net.minecraft.client.gui.screens.options.SoundOptionsScreen(p, mc.options));
+        menu(ctx, "video", (mc, p) -> new net.minecraft.client.gui.screens.options.VideoSettingsScreen(p, mc, mc.options));
+        menu(ctx, "controls", (mc, p) -> new net.minecraft.client.gui.screens.options.controls.ControlsScreen(p, mc.options));
+        menu(ctx, "language", (mc, p) -> new net.minecraft.client.gui.screens.options.LanguageSelectScreen(p, mc.options, mc.getLanguageManager()));
+        menu(ctx, "packs", (mc, p) -> new net.minecraft.client.gui.screens.packs.PackSelectionScreen(mc.getResourcePackRepository(), r -> {}, mc.getResourcePackDirectory(), net.minecraft.network.chat.Component.translatable("resourcePack.title")));
+        menu(ctx, "question", (mc, p) -> new net.minecraft.client.gui.screens.ConfirmScreen(b -> {}, net.minecraft.network.chat.Component.literal("Question"), net.minecraft.network.chat.Component.literal("Is this readable?")));
+        ctx.setScreen(RoomScreen::new); ctx.waitTicks(4); ctx.takeScreenshot("m_walk_home"); ctx.waitTicks(30);
     }
 
     private void shot(ClientGameTestContext ctx, String name) { ctx.takeScreenshot("show_" + name); }
@@ -275,6 +339,19 @@ public class RoomTest implements FabricClientGameTest {
         ctx.waitTicks(40); look(ctx, 960, 560); shot(ctx, "7_gross");
         press(ctx, "stube.decorate"); look(ctx, 960, 560); shot(ctx, "8_einrichten");
         ctx.getInput().pressKey(org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE); ctx.waitTicks(3);
+        // Other menus
+        ctx.runOnClient(mc -> { Store s = Store.get(); s.wall = s.floor = s.sofa = 0; s.light = 2; mc.options.guiScale().set(2); mc.resizeDisplay(); Stage.INSTANCE.markDirty(); });
+        ctx.waitTicks(40);
+        ctx.getInput().setCursorPos(1800, 200);
+        menu(ctx, "de_worlds", (mc, p) -> new net.minecraft.client.gui.screens.worldselection.SelectWorldScreen(p));
+        ctx.getInput().setCursorPos(960, 235); ctx.waitTicks(2); ctx.getInput().pressMouse(0); ctx.waitTicks(40); ctx.takeScreenshot("m_de_worlds_picked");
+        ctx.getInput().setCursorPos(1800, 200);
+        menu(ctx, "de_create", (mc, p) -> { net.minecraft.client.gui.screens.worldselection.CreateWorldScreen.openFresh(mc, () -> mc.setScreen(p)); return null; });
+        menu(ctx, "de_servers", (mc, p) -> new net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen(p));
+        menu(ctx, "de_options", (mc, p) -> new net.minecraft.client.gui.screens.options.OptionsScreen(p, mc.options));
+        menu(ctx, "de_skin", (mc, p) -> new net.minecraft.client.gui.screens.options.SkinCustomizationScreen(p, mc.options));
+        menu(ctx, "de_video", (mc, p) -> new net.minecraft.client.gui.screens.options.VideoSettingsScreen(p, mc, mc.options));
+        ctx.setScreen(RoomScreen::new); ctx.waitTicks(30);
         // Wave and pet
         ctx.runOnClient(mc -> { Stage.INSTANCE.waving = Stage.INSTANCE.petted = net.minecraft.util.Util.getMillis() + 1800; });
         ctx.waitTicks(14); shot(ctx, "9_winken");

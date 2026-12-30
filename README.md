@@ -40,6 +40,10 @@
 
 **You on the sofa.** Your own skin, looking at the mouse. Between 23:00 and 6:00 you are asleep.
 
+**Every menu in the room.** World list, new world, servers, options and the rest open inside the room too. The camera walks to the corner that fits, the world or server you pick lights up, and all buttons match. You can switch this off in Decorate.
+
+![World list](docs/worlds.jpg)
+
 ## Day and night
 
 Day, evening and night follow your clock. It snows in winter, and there are fireworks on New Year's Eve and New Year's Day.

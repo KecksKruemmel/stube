@@ -117,6 +117,7 @@ public final class RoomScreen extends TitleScreen {
             row.add(button(choice("stube.fabric", "color.minecraft." + color(s.sofa)), b -> style(() -> s.sofa = next(s.sofa, Room.SOFAS.length))));
             row.add(button(choice("stube.light", "stube.light." + Math.floorMod(s.light, 4)), b -> style(() -> s.light = next(s.light, 4))));
             row.add(button(choice("stube.shader", "stube.shader." + Mth.clamp(s.shader, 0, 2)), b -> { s.shader = (Math.floorMod(s.shader, 3) + 2) % 3; s.autoQuality = false; RoomRenderer.chosen(); s.save(); rebuild(); }));
+            row.add(button(choice("stube.menus", s.menus ? "options.on" : "options.off"), b -> { s.menus = !s.menus; s.save(); rebuild(); }));
             row.add(button(Component.translatable("stube.reset"), b -> style(() -> s.furniture.clear())));
             AbstractWidget undo = button(Component.translatable("stube.undo"), b -> undo());
             undo.active = !UNDO.isEmpty();
@@ -386,8 +387,11 @@ public final class RoomScreen extends TitleScreen {
             ey = Mth.lerp(u, ey, b[1] + 0.52f);
             ez = Mth.lerp(u, ez, 1.45f);
         }
-        projection = new Matrix4f().perspective((float) half * 2, aspect, 0.1f, 60);
-        view = new Matrix4f().rotateX((float) Math.toRadians(pitch)).rotateY((float) Math.toRadians(yaw)).translate(-ex, -ey, -ez);
+        // Coming back from another menu, the camera walks home first.
+        Backdrop.home();
+        Backdrop.Shot shot = Backdrop.fly("home", new Backdrop.Shot(ex, ey, ez, yaw, pitch, (float) half));
+        projection = shot.projection(aspect);
+        view = shot.view();
     }
 
     private static final int DIVE = 750;

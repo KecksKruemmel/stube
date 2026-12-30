@@ -40,6 +40,10 @@
 
 **Du auf dem Sofa.** Dein eigener Skin, der zur Maus schaut. Zwischen 23:00 und 6:00 Uhr schläfst du.
 
+**Jedes Menü im Zimmer.** Weltenliste, neue Welt, Server, Optionen und der Rest öffnen sich ebenfalls im Zimmer. Die Kamera geht in die passende Ecke, die gewählte Welt oder der gewählte Server leuchtet auf, und alle Knöpfe passen dazu. Beim Einrichten kannst du das abschalten.
+
+![Weltenliste](docs/worlds.jpg)
+
 ## Tag und Nacht
 
 Tag, Abend und Nacht richten sich nach deiner Uhr. Im Winter schneit es, an Silvester und Neujahr gibt es Feuerwerk.

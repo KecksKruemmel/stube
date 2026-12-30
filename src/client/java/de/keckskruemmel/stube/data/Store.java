@@ -33,6 +33,8 @@ public final class Store {
     }
 
     public boolean enabled = true;
+    /** Whether the other menus are shown inside the room as well. */
+    public boolean menus = true;
     /** 0 = off, 1 = light, 2 = full */
     public int shader = 2;
     /** Lowers the quality by itself when the menu stutters. */
